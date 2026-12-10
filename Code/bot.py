@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from pickle import PickleError, dump, load
-from tempfile import NamedTemporaryFile
 from threading import Event, Lock
 from time import monotonic
 
@@ -25,6 +24,7 @@ from globals import (
     CHART_BG, DATABASE, DOWN_COLOR, DPI, FIGSIZE_INCHES, INDICATOR_LENGTHS, INTERVAL,
     PERIOD, PRICE_COLOR, RULE_COLOR, TEXT_COLOR, TICKERS, TODAY, UP_COLOR,
 )
+from cache import write_cache
 from SuperTrend import SuperTrend
 
 
@@ -63,18 +63,6 @@ class TrendLine:
         if len(self.values) < 2 or not np.isfinite(self.values[-2:]).all():
             return None
         return bool(self.rising[-1])
-
-
-def _write_cache(path, mode, write):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    file = NamedTemporaryFile(mode=mode, dir=path.parent, delete=False, newline='' if mode == 'w' else None)
-    temp_path = Path(file.name)
-    try:
-        with file:
-            write(file)
-        temp_path.replace(path)
-    finally:
-        temp_path.unlink(missing_ok=True)
 
 
 def _clean_prices(df):
@@ -125,7 +113,7 @@ def _current_prices(ticker):
             return pd.DataFrame()
         prices = _clean_prices(history)
         if len(prices) >= 2:
-            _write_cache(path, 'wb', lambda file: dump(prices, file))
+            write_cache(path, 'wb', lambda file: dump(prices, file))
         return prices
 
 
@@ -206,7 +194,7 @@ def _render_chart(prices, lines, path):
     ax.legend(handles=legend, loc='lower left', bbox_to_anchor=(0, 1.015), ncol=len(legend),
               frameon=False, labelcolor=TEXT_COLOR, borderaxespad=0, fontsize=8.5,
               handlelength=1.6, handletextpad=0.55, columnspacing=1.4)
-    _write_cache(path, 'wb', lambda file: fig.savefig(file, format='png', dpi=DPI))
+    write_cache(path, 'wb', lambda file: fig.savefig(file, format='png', dpi=DPI))
 
 
 def _valid_image(path):
@@ -288,9 +276,9 @@ def init(stop: Event | None = None, progress=None) -> ScanResult:
     tickers = tuple(sorted(matches))
     if not stop.is_set():
         log_dir = DATABASE / 'Logs'
-        _write_cache(log_dir / f'UptrendTickers_{TODAY}.csv', 'w',
-                     lambda file: writer(file).writerows([ticker.removesuffix('.NS')] for ticker in tickers))
-        _write_cache(log_dir / 'ErrorTickers.csv', 'w', lambda file: writer(file).writerows([ticker] for ticker in unavailable))
+        write_cache(log_dir / f'UptrendTickers_{TODAY}.csv', 'w',
+                    lambda file: writer(file).writerows([ticker.removesuffix('.NS')] for ticker in tickers))
+        write_cache(log_dir / 'ErrorTickers.csv', 'w', lambda file: writer(file).writerows([ticker] for ticker in unavailable))
     return ScanResult(tickers, checked, len(unavailable))
 
 
