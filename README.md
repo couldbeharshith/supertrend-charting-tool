@@ -9,7 +9,7 @@ A desktop app for charting NSE stocks and screening for agreement across three S
 | Search the NSE watchlist | Screen for uptrends |
 | --- | --- |
 | <img src="Database/Imgs/Home%20page.png" alt="The NSE watchlist filtered to symbols containing TATA" width="251"> | <img src="Database/Imgs/Uptrend.png" alt="The Uptrend tab populated with matching NSE tickers" width="251"> |
-| Type part of a ticker and press Enter to open the first match. | A ticker qualifies when the latest plotted segments of all three SuperTrend lines are green. Matches appear as the scan runs. |
+| Search by symbol or company name. You can also paste a Yahoo ticker such as `TCS.NS`. Press Enter to open the first match. | A ticker qualifies when the latest plotted segments of all three SuperTrend lines are green. Matches appear as the scan runs. |
 
 Each chart shows one year of daily history, a 5-day price EMA, and the SuperTrend settings 10 × 1, 11 × 2, and 12 × 3. The chart header shows each indicator’s latest direction.
 
