@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (
 )
 
 import bot
+from stocks import bundled_stocks, search_stocks
 from globals import (
     ACCENT_COLOR, CHART_BG, DOWN_COLOR, INDICATOR_LENGTHS, INK_COLOR, INTERVAL, PERIOD,
     RAIL_BG, RULE_COLOR, TEXT_COLOR, TICKERS, UP_COLOR,
@@ -119,6 +120,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle('SuperTrend — NSE charts')
 
         self.ticker = None
+        self.stocks = bundled_stocks()
         self.request_id = 0
         self.scan_running = False
         self.scan_result = None
@@ -161,8 +163,8 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.label('NSE watchlist', 'sidebarTitle'))
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText('Search tickers')
-        self.search.setAccessibleName('Search tickers')
+        self.search.setPlaceholderText('Search symbol or company')
+        self.search.setAccessibleName('Search by symbol or company name')
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh_tickers)
         self.search.returnPressed.connect(self.select_first_match)
@@ -286,8 +288,8 @@ class MainWindow(QMainWindow):
         is_uptrend = self.tabs.currentIndex() == 1
         result = self.scan_result
         tickers = (result.tickers if result else ()) if is_uptrend else TICKERS
-        search = self.search.text().strip().upper()
-        matches = tuple(ticker for ticker in tickers if search in ticker)
+        search = self.search.text().strip()
+        matches = search_stocks((self.stocks[ticker] for ticker in tickers), search)
 
         if matches != self.visible_tickers:
             self.visible_tickers = matches
@@ -295,10 +297,13 @@ class MainWindow(QMainWindow):
             scroll = scrollbar.value()
             with QSignalBlocker(self.ticker_list):
                 self.ticker_list.clear()
-                for ticker in matches:
-                    item = QListWidgetItem(ticker)
+                for stock in matches:
+                    label = f'{stock.symbol} · {stock.name}' if stock.name else stock.symbol
+                    item = QListWidgetItem(label)
+                    item.setData(Qt.UserRole, stock.ticker)
+                    item.setToolTip(label)
                     self.ticker_list.addItem(item)
-                    if ticker == self.ticker:
+                    if stock.ticker == self.ticker:
                         self.ticker_list.setCurrentItem(item)
                 scrollbar.setValue(scroll)
 
@@ -354,8 +359,10 @@ class MainWindow(QMainWindow):
         self.update_scan(result if result is not None else self.scan_result)
 
     def select_ticker(self, item, previous):
-        if item and item.text() != self.ticker:
-            self.load_chart(item.text())
+        if item:
+            ticker = item.data(Qt.UserRole)
+            if ticker != self.ticker:
+                self.load_chart(ticker)
 
     def load_chart(self, ticker):
         self.ticker = ticker
