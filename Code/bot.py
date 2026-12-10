@@ -22,9 +22,10 @@ from yfinance.exceptions import YFTickerMissingError
 
 from globals import (
     CHART_BG, DATABASE, DOWN_COLOR, DPI, FIGSIZE_INCHES, INDICATOR_LENGTHS, INTERVAL,
-    PERIOD, PRICE_COLOR, RULE_COLOR, TEXT_COLOR, TICKERS, TODAY, UP_COLOR,
+    PERIOD, PRICE_COLOR, RULE_COLOR, TEXT_COLOR, TODAY, UP_COLOR,
 )
 from cache import write_cache
+from stocks import load_directory
 from SuperTrend import SuperTrend
 
 
@@ -131,7 +132,7 @@ def _older_prices(ticker):
             prices = _cached_prices(ticker, cache_date)
             if len(prices) >= 2:
                 return prices, cache_date
-    raise ChartUnavailable('Yahoo Finance did not return enough price history. Select Retry to try again.')
+    return pd.DataFrame(), TODAY
 
 
 def _trend_lines(prices):
@@ -206,14 +207,20 @@ def _valid_image(path):
         return False
 
 
-def getChart(ticker: str) -> ChartResult:
-    if ticker not in TICKERS:
+def getChart(ticker: str, *, stocks=None) -> ChartResult:
+    stocks = load_directory().stocks if stocks is None else stocks
+    if ticker not in stocks:
         raise ChartUnavailable('This ticker is missing from the NSE watchlist.')
 
     prices = _current_prices(ticker)
     cache_date = TODAY
     if len(prices) < 2:
+        bars = len(prices)
         prices, cache_date = _older_prices(ticker)
+        if prices.empty:
+            if bars == 1:
+                raise ChartUnavailable('Yahoo Finance has one daily bar. The chart needs at least two.')
+            raise ChartUnavailable('Yahoo Finance returned no usable daily prices. Select Retry to try again.')
 
     lines = _trend_lines(prices)
     directions = tuple(line.last_direction if line else None for line in lines)
@@ -235,8 +242,9 @@ def _in_uptrend(prices):
     return None if None in directions else all(directions)
 
 
-def init(stop: Event | None = None, progress=None) -> ScanResult:
+def init(stop: Event | None = None, progress=None, *, tickers=None) -> ScanResult:
     stop = stop if stop is not None else Event()
+    tickers = tuple(load_directory().stocks) if tickers is None else tickers
     matches, unavailable, missing = [], [], []
     checked = 0
     next_report = 0
@@ -252,7 +260,7 @@ def init(stop: Event | None = None, progress=None) -> ScanResult:
             progress(ScanResult(tuple(sorted(matches)), checked, len(unavailable)))
             next_report = monotonic() + 0.25
 
-    for ticker in TICKERS:
+    for ticker in tickers:
         if stop.is_set():
             break
         prices = _cached_prices(ticker, TODAY)
@@ -273,13 +281,13 @@ def init(stop: Event | None = None, progress=None) -> ScanResult:
                     break
                 record(pending[future], future.result())
 
-    tickers = tuple(sorted(matches))
+    matches = tuple(sorted(matches))
     if not stop.is_set():
         log_dir = DATABASE / 'Logs'
         write_cache(log_dir / f'UptrendTickers_{TODAY}.csv', 'w',
-                    lambda file: writer(file).writerows([ticker.removesuffix('.NS')] for ticker in tickers))
+                    lambda file: writer(file).writerows([ticker.removesuffix('.NS')] for ticker in matches))
         write_cache(log_dir / 'ErrorTickers.csv', 'w', lambda file: writer(file).writerows([ticker] for ticker in unavailable))
-    return ScanResult(tickers, checked, len(unavailable))
+    return ScanResult(matches, checked, len(unavailable))
 
 
 if __name__ == '__main__':

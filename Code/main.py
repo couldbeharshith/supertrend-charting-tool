@@ -5,7 +5,7 @@ from pathlib import Path
 from string import Template
 from threading import Event
 
-from PyQt5.QtCore import QObject, QRunnable, QSignalBlocker, QThreadPool, Qt, pyqtSignal
+from PyQt5.QtCore import QObject, QRunnable, QSignalBlocker, QThreadPool, QTimer, Qt, pyqtSignal
 from PyQt5.QtGui import QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
@@ -13,10 +13,10 @@ from PyQt5.QtWidgets import (
 )
 
 import bot
-from stocks import bundled_stocks, search_stocks
+from stocks import directory_edition, load_directory, refresh_directory, search_stocks
 from globals import (
     ACCENT_COLOR, CHART_BG, DOWN_COLOR, INDICATOR_LENGTHS, INK_COLOR, INTERVAL, PERIOD,
-    RAIL_BG, RULE_COLOR, TEXT_COLOR, TICKERS, UP_COLOR,
+    RAIL_BG, RULE_COLOR, TEXT_COLOR, UP_COLOR,
 )
 
 
@@ -120,13 +120,18 @@ class MainWindow(QMainWindow):
         self.setWindowTitle('SuperTrend — NSE charts')
 
         self.ticker = None
-        self.stocks = bundled_stocks()
+        self.directory = load_directory()
+        self.stocks = self.directory.stocks
+        self.directory_refreshing = False
         self.request_id = 0
         self.scan_running = False
         self.scan_result = None
         self.scan_error = ''
         self.visible_tickers = ()
         self.scan_stop = Event()
+        self.scan_tickers = ()
+        self.directory_pool = QThreadPool(self)
+        self.directory_pool.setMaxThreadCount(1)
         self.chart_pool = QThreadPool(self)
         self.chart_pool.setMaxThreadCount(1)
         self.scan_pool = QThreadPool(self)
@@ -144,6 +149,31 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(720, 460)
         screen = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1280, int(screen.width() * 0.94)), min(820, int(screen.height() * 0.9)))
+        self.directory_timer = QTimer(self)
+        self.directory_timer.timeout.connect(self.start_directory_refresh)
+        self.directory_timer.start(15 * 60 * 1000)
+        QTimer.singleShot(0, self.start_directory_refresh)
+
+    def start_directory_refresh(self):
+        if self.directory_refreshing or self.directory.edition == directory_edition():
+            return
+        self.directory_refreshing = True
+        worker = Worker(0, refresh_directory, 'Could not refresh the stock list.')
+        worker.signals.finished.connect(self.finish_directory_refresh)
+        self.directory_pool.start(worker)
+
+    def finish_directory_refresh(self, request_id, directory, error):
+        self.directory_refreshing = False
+        if error:
+            return
+        self.directory = directory
+        self.stocks = directory.stocks
+        if not self.scan_running and self.scan_tickers != tuple(self.stocks):
+            self.scan_result = None
+            self.scan_error = ''
+            if self.tabs.currentIndex() == 1:
+                self.start_scan()
+        self.refresh_tickers()
 
     def label(self, text, name):
         label = QLabel(text)
@@ -197,7 +227,6 @@ class MainWindow(QMainWindow):
         footer_layout.addWidget(self.sidebar_status)
         self.scan_progress = QProgressBar()
         self.scan_progress.setAccessibleName('Uptrend scan progress')
-        self.scan_progress.setRange(0, len(TICKERS))
         self.scan_progress.setTextVisible(False)
         self.scan_progress.hide()
         footer_layout.addWidget(self.scan_progress)
@@ -287,9 +316,9 @@ class MainWindow(QMainWindow):
     def refresh_tickers(self):
         is_uptrend = self.tabs.currentIndex() == 1
         result = self.scan_result
-        tickers = (result.tickers if result else ()) if is_uptrend else TICKERS
+        tickers = (result.tickers if result else ()) if is_uptrend else self.stocks
         search = self.search.text().strip()
-        matches = search_stocks((self.stocks[ticker] for ticker in tickers), search)
+        matches = search_stocks((self.stocks[ticker] for ticker in tickers if ticker in self.stocks), search)
 
         if matches != self.visible_tickers:
             self.visible_tickers = matches
@@ -316,7 +345,7 @@ class MainWindow(QMainWindow):
         if scanning:
             checked = result.checked if result else 0
             self.scan_progress.setValue(checked)
-            status += f'\n{checked:,} of {len(TICKERS):,} checked'
+            status += f'\n{checked:,} of {len(self.scan_tickers):,} checked'
         elif is_uptrend and self.scan_error:
             status = self.scan_error
         elif is_uptrend and result:
@@ -341,7 +370,10 @@ class MainWindow(QMainWindow):
         self.scan_running = True
         self.scan_error = ''
         self.scan_result = None
-        worker = Worker(0, partial(bot.init, self.scan_stop), 'Scan interrupted. Retry to check remaining tickers.',
+        self.scan_tickers = tuple(self.stocks)
+        self.scan_progress.setRange(0, len(self.scan_tickers))
+        worker = Worker(0, partial(bot.init, self.scan_stop, tickers=self.scan_tickers),
+                        'Scan interrupted. Retry to check remaining tickers.',
                         report_progress=True)
         worker.signals.progress.connect(self.update_scan)
         worker.signals.finished.connect(self.finish_scan)
@@ -355,6 +387,12 @@ class MainWindow(QMainWindow):
 
     def finish_scan(self, request_id, result, error):
         self.scan_running = False
+        if self.scan_tickers != tuple(self.stocks):
+            self.scan_result = None
+            self.scan_error = ''
+            if self.tabs.currentIndex() == 1 and not self.scan_stop.is_set():
+                self.start_scan()
+            return
         self.scan_error = error
         self.update_scan(result if result is not None else self.scan_result)
 
@@ -373,7 +411,8 @@ class MainWindow(QMainWindow):
         self.signal_panel.hide()
         self.show_state('Loading chart', f'Fetching price history for {ticker}.')
         self.chart_pool.clear()
-        worker = Worker(self.request_id, partial(bot.getChart, ticker), 'The chart could not be generated. Try loading it again.')
+        worker = Worker(self.request_id, partial(bot.getChart, ticker, stocks=self.stocks),
+                        'The chart could not be generated. Try loading it again.')
         worker.signals.finished.connect(self.finish_chart)
         self.chart_pool.start(worker)
 
@@ -413,6 +452,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.scan_stop.set()
+        self.directory_timer.stop()
         self.chart_pool.clear()
         super().closeEvent(event)
 
