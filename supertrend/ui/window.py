@@ -97,12 +97,17 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         controls = QVBoxLayout()
-        controls.setContentsMargins(14, 16, 14, 8)
-        controls.setSpacing(10)
-        controls.addWidget(self.label('NSE watchlist', 'sidebarTitle'))
+        controls.setContentsMargins(14, 18, 14, 8)
+        controls.setSpacing(12)
+        heading = QHBoxLayout()
+        heading.addWidget(self.label('Watchlist', 'sidebarTitle'))
+        heading.addStretch()
+        self.match_count = self.label('', 'matchCount')
+        heading.addWidget(self.match_count)
+        controls.addLayout(heading)
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText('Symbol or company')
+        self.search.setPlaceholderText('Find a stock…')
         self.search.setAccessibleName('Search by symbol or company name')
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh_tickers)
@@ -129,6 +134,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.ticker_list, 1)
 
         footer = QFrame()
+        self.sidebar_footer = footer
         footer.setObjectName('sidebarFooter')
         footer_layout = QVBoxLayout(footer)
         footer_layout.setContentsMargins(14, 9, 14, 12)
@@ -248,12 +254,14 @@ class MainWindow(QMainWindow):
             with QSignalBlocker(self.ticker_list):
                 self.ticker_list.clear()
                 for stock, listed in rows:
-                    label = f'{stock.symbol} · {stock.name}' if stock.name else stock.symbol
+                    label = stock.symbol
                     if listed:
-                        label += f'\nListed {listed:%d %b %Y}'
+                        label += f'\n{listed:%d %b %Y}'
                     item = QListWidgetItem(label)
                     item.setData(Qt.UserRole, stock.ticker)
-                    item.setToolTip(label)
+                    description = f'{label}\n{stock.name}' if stock.name else label
+                    item.setToolTip(description)
+                    item.setData(Qt.AccessibleTextRole, description)
                     self.ticker_list.addItem(item)
                     if stock.ticker == self.ticker:
                         self.ticker_list.setCurrentItem(item)
@@ -264,7 +272,9 @@ class MainWindow(QMainWindow):
         self.scan_progress.setVisible(scanning)
         self.scan_retry.setVisible(is_uptrend and not scanning and bool(self.scan_error or missing_history))
         self.listing_import.setVisible(is_recent)
-        status = '1 ticker' if len(matches) == 1 else f'{len(matches):,} tickers'
+        self.match_count.setText(f'{len(matches):,}')
+        self.match_count.setAccessibleName(f'{len(matches):,} matching stocks')
+        status = ''
         if search and not matches:
             status = 'No matching tickers'
         if scanning:
@@ -293,7 +303,8 @@ class MainWindow(QMainWindow):
         if not is_uptrend and self.directory_error:
             source = 'saved' if self.directory.edition else 'bundled'
             status += f'\nRefresh failed. Showing {source} stocks.'
-        self.sidebar_status.setText(status)
+        self.sidebar_status.setText(status.strip())
+        self.sidebar_footer.setVisible(bool(status) or scanning or is_recent)
 
     def import_listings(self):
         paths, _ = QFileDialog.getOpenFileNames(self, 'Import NSE securities CSV files', '', 'CSV files (*.csv)')
