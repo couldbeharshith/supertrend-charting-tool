@@ -1,19 +1,18 @@
-from fastapi import FastAPI
-from .models import TickerImgReq
-from . import charts
+"""Local HTTP interface for the chart service."""
+
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
-__version__ = "0.1.0"
+from .charts import ChartUnavailable, get_chart
 
-def lifespan():
-    # Any startup code can be placed here
-    print("Starting up the API...")
-    yield
-    # Any shutdown code can be placed here
-    print("Shutting down the API...")
-    
-app = FastAPI(lifespan=lifespan)
 
+class TickerImageRequest(BaseModel):
+    ticker: str
+    img_type: str
+
+
+app = FastAPI(version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -22,28 +21,14 @@ app.add_middleware(
 )
 
 
-app.get("/")
+@app.get("/")
 def root():
-    return  {
-        "Services": get_health(),
-        "Version": __version__
-    }
-    
-
-app.get("/ticker-image-path")
-def get_ticker_img_path(TickerImgReq: TickerImgReq):
-    return str(charts.get_chart(TickerImgReq.ticker).path)
-    
-    
-def get_health() -> str:
-    health = True
-    if health: return "Healthy"
-    else: return "Services disfunctional"
+    return {"Services": "Healthy", "Version": app.version}
 
 
-if __file__ == "__main__":
-    import uvicorn
-    
-    uvicorn.run(app, host="127.0.0.1", port=8000)
-
-    
+@app.get("/ticker-image-path")
+def get_ticker_image_path(request: TickerImageRequest) -> str:
+    try:
+        return str(get_chart(request.ticker).path)
+    except ChartUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
