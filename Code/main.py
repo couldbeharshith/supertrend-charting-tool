@@ -8,11 +8,12 @@ from threading import Event
 from PyQt5.QtCore import QObject, QRunnable, QSignalBlocker, QThreadPool, QTimer, Qt, pyqtSignal
 from PyQt5.QtGui import QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
 )
 
 import bot
+from listings import RECENT_DAYS, import_listing_dates, load_listing_dates, recent_stocks
 from stocks import directory_edition, load_directory, refresh_directory, search_stocks
 from globals import (
     ACCENT_COLOR, CHART_BG, DOWN_COLOR, INDICATOR_LENGTHS, INK_COLOR, INTERVAL, PERIOD,
@@ -45,7 +46,7 @@ QLineEdit {
 }
 QLineEdit:focus, QPushButton:focus { border-color: $accent; }
 QTabBar::tab {
-    color: $text; background: $rail; padding: 8px 14px;
+    color: $text; background: $rail; padding: 8px 8px;
     border-bottom: 2px solid $rule;
 }
 QTabBar::tab:selected { color: $ink; border-bottom-color: $accent; }
@@ -123,6 +124,9 @@ class MainWindow(QMainWindow):
         self.directory = load_directory()
         self.stocks = self.directory.stocks
         self.directory_refreshing = False
+        self.directory_error = ''
+        self.listing_dates = load_listing_dates()
+        self.listing_error = ''
         self.request_id = 0
         self.scan_running = False
         self.scan_result = None
@@ -164,7 +168,9 @@ class MainWindow(QMainWindow):
 
     def finish_directory_refresh(self, request_id, directory, error):
         self.directory_refreshing = False
+        self.directory_error = error
         if error:
+            self.refresh_tickers()
             return
         self.directory = directory
         self.stocks = directory.stocks
@@ -193,7 +199,7 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.label('NSE watchlist', 'sidebarTitle'))
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText('Search symbol or company')
+        self.search.setPlaceholderText('Symbol or company')
         self.search.setAccessibleName('Search by symbol or company name')
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh_tickers)
@@ -206,6 +212,8 @@ class MainWindow(QMainWindow):
         self.tabs.setUsesScrollButtons(False)
         self.tabs.addTab('All')
         self.tabs.addTab('Uptrend')
+        self.tabs.addTab('Recent')
+        self.tabs.setTabToolTip(2, 'Recently listed NSE stocks')
         self.tabs.currentChanged.connect(self.change_tab)
         controls.addWidget(self.tabs)
         layout.addLayout(controls)
@@ -234,6 +242,9 @@ class MainWindow(QMainWindow):
         self.scan_retry.clicked.connect(self.start_scan)
         self.scan_retry.hide()
         footer_layout.addWidget(self.scan_retry, alignment=Qt.AlignLeft)
+        self.listing_import = QPushButton('Import listing dates')
+        self.listing_import.clicked.connect(self.import_listings)
+        footer_layout.addWidget(self.listing_import, alignment=Qt.AlignLeft)
         layout.addWidget(footer)
         return sidebar
 
@@ -315,19 +326,28 @@ class MainWindow(QMainWindow):
 
     def refresh_tickers(self):
         is_uptrend = self.tabs.currentIndex() == 1
+        is_recent = self.tabs.currentIndex() == 2
         result = self.scan_result
-        tickers = (result.tickers if result else ()) if is_uptrend else self.stocks
+        if is_recent:
+            stocks = recent_stocks(self.stocks.values(), self.listing_dates)
+        elif is_uptrend:
+            stocks = [self.stocks[ticker] for ticker in (result.tickers if result else ()) if ticker in self.stocks]
+        else:
+            stocks = self.stocks.values()
         search = self.search.text().strip()
-        matches = search_stocks((self.stocks[ticker] for ticker in tickers if ticker in self.stocks), search)
+        matches = search_stocks(stocks, search)
+        rows = tuple((stock, self.listing_dates[stock.isin] if is_recent else None) for stock in matches)
 
-        if matches != self.visible_tickers:
-            self.visible_tickers = matches
+        if rows != self.visible_tickers:
+            self.visible_tickers = rows
             scrollbar = self.ticker_list.verticalScrollBar()
             scroll = scrollbar.value()
             with QSignalBlocker(self.ticker_list):
                 self.ticker_list.clear()
-                for stock in matches:
+                for stock, listed in rows:
                     label = f'{stock.symbol} · {stock.name}' if stock.name else stock.symbol
+                    if listed:
+                        label += f'\nListed {listed:%d %b %Y}'
                     item = QListWidgetItem(label)
                     item.setData(Qt.UserRole, stock.ticker)
                     item.setToolTip(label)
@@ -339,6 +359,7 @@ class MainWindow(QMainWindow):
         scanning = is_uptrend and self.scan_running
         self.scan_progress.setVisible(scanning)
         self.scan_retry.setVisible(is_uptrend and not scanning and bool(self.scan_error or (result and result.unavailable)))
+        self.listing_import.setVisible(is_recent)
         status = '1 ticker' if len(matches) == 1 else f'{len(matches):,} tickers'
         if search and not matches:
             status = 'No matching tickers'
@@ -353,7 +374,30 @@ class MainWindow(QMainWindow):
                 status = 'No tickers with all 3 trends up' if result.unavailable < result.checked else 'Price history unavailable'
             if result.unavailable:
                 status += f'\n{result.unavailable:,} without usable history'
+        if is_recent:
+            if self.listing_error:
+                status = self.listing_error
+            elif not self.listing_dates:
+                status = 'Import an NSE securities CSV to see listing dates.'
+            elif not stocks:
+                status = f'No imported listings in the last {RECENT_DAYS} days'
+            else:
+                status += f'\nListed in the last {RECENT_DAYS} days'
+        if not is_uptrend and self.directory_error:
+            source = 'saved' if self.directory.edition else 'bundled'
+            status += f'\nRefresh failed. Showing {source} stocks.'
         self.sidebar_status.setText(status)
+
+    def import_listings(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, 'Import NSE securities CSV files', '', 'CSV files (*.csv)')
+        if not paths:
+            return
+        try:
+            self.listing_dates = import_listing_dates(paths)
+            self.listing_error = ''
+        except (OSError, ValueError) as exc:
+            self.listing_error = f'Could not import listing dates. {exc}'
+        self.refresh_tickers()
 
     def select_first_match(self):
         if self.ticker_list.count():
