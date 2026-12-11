@@ -32,4 +32,15 @@ uv run --locked python -m supertrend
 
 Price history comes from Yahoo Finance and is cached locally. When the app displays older cached prices, it marks the chart with the date of the last session.
 
-Run the stock directory tests with `uv run --locked python -m unittest discover -s tests`.
+Run the test suite with `uv run --locked python -m unittest discover -v`. To run the local HTTP interface, use `uv run --locked uvicorn supertrend.api:app`.
+
+## Project layout
+
+| Location | Contents |
+| --- | --- |
+| `supertrend/ui/` | Qt application startup, main window, chart widget, background workers, and styling |
+| `supertrend/market/` | NSE stock directory, listing dates, and Yahoo Finance price history |
+| `supertrend/indicators.py`, `charts.py`, `scanner.py` | SuperTrend calculations, chart rendering, and Uptrend screening |
+| `supertrend/data/`, `supertrend/assets/` | Bundled watchlist, company metadata, and desktop icon |
+| `tests/`, `docs/screenshots/` | Regression tests and README screenshots |
+| `Database/Temp/`, `Database/Logs/` | Local price history, charts, directory snapshots, imported listing dates, and scan logs |
