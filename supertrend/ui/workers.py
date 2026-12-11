@@ -3,6 +3,7 @@ import logging
 from PyQt5.QtCore import QObject, QRunnable, pyqtSignal
 
 from ..charts import ChartUnavailable
+from ..market.history import HistoryPreparationError
 
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ class Worker(QRunnable):
     def run(self):
         try:
             result = self.work(progress=self.signals.progress.emit) if self.report_progress else self.work()
-        except ChartUnavailable as exc:
+        except (ChartUnavailable, HistoryPreparationError) as exc:
             self.signals.finished.emit(self.request_id, None, str(exc))
         except Exception:
             logger.exception('Background task failed')

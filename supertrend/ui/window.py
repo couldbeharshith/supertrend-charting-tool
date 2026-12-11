@@ -1,3 +1,4 @@
+from datetime import datetime
 from functools import partial
 from threading import Event
 
@@ -9,10 +10,11 @@ from PyQt5.QtWidgets import (
 )
 
 from .. import charts
+from ..market.history import prepare_history
 from ..market.listings import RECENT_DAYS, import_listing_dates, load_listing_dates, recent_stocks
 from ..market.stocks import directory_edition, load_directory, refresh_directory, search_stocks
 from ..scanner import scan_uptrends
-from ..settings import DOWN_COLOR, INDICATOR_LENGTHS, INTERVAL, PERIOD, TEXT_COLOR, UP_COLOR
+from ..settings import DOWN_COLOR, INDICATOR_LENGTHS, INTERVAL, MARKET_TIMEZONE, PERIOD, TEXT_COLOR, UP_COLOR
 from .chart_view import ChartView
 from .workers import Worker
 
@@ -25,7 +27,8 @@ class MainWindow(QMainWindow):
         self.ticker = None
         self.directory = load_directory()
         self.stocks = self.directory.stocks
-        self.directory_refreshing = False
+        self.preparing = False
+        self.history_date = None
         self.directory_error = ''
         self.listing_dates = load_listing_dates()
         self.listing_error = ''
@@ -36,7 +39,6 @@ class MainWindow(QMainWindow):
         self.visible_tickers = ()
         self.scan_stop = Event()
         self.scan_tickers = ()
-        self.scan_edition = None
         self.directory_pool = QThreadPool(self)
         self.directory_pool.setMaxThreadCount(1)
         self.chart_pool = QThreadPool(self)
@@ -52,6 +54,8 @@ class MainWindow(QMainWindow):
         workspace.addWidget(self.sidebar)
         workspace.addWidget(self.create_chart_card(), 1)
         self.setCentralWidget(container)
+        self.sidebar.setEnabled(False)
+        self.show_state('Preparing market data', 'Checking the NSE stock list…')
         self.refresh_tickers()
         self.setMinimumSize(720, 460)
         screen = QApplication.primaryScreen().availableGeometry()
@@ -62,27 +66,76 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self.start_directory_refresh)
 
     def start_directory_refresh(self):
-        if self.directory_refreshing or self.directory.edition == directory_edition():
+        today = datetime.now(MARKET_TIMEZONE).date()
+        directory_due = self.directory.edition != directory_edition()
+        if self.preparing or self.scan_running or self.scan_stop.is_set():
             return
-        self.directory_refreshing = True
+        if not directory_due and self.history_date == today:
+            return
+        self.preparing = True
+        self.history_date = None
+        self.request_id += 1
+        self.chart_pool.clear()
+        self.sidebar.setEnabled(False)
+        self.show_state('Preparing market data', 'Checking the NSE stock list…')
+        if not directory_due:
+            self.start_history_download()
+            return
         worker = Worker(0, refresh_directory, 'Could not refresh the stock list.')
         worker.signals.finished.connect(self.finish_directory_refresh)
         self.directory_pool.start(worker)
 
     def finish_directory_refresh(self, request_id, directory, error):
-        self.directory_refreshing = False
         self.directory_error = error
-        if error:
-            self.refresh_tickers()
+        if self.scan_stop.is_set():
             return
-        self.directory = directory
-        self.stocks = directory.stocks
-        if not self.scan_running and self.scan_edition != directory.edition:
-            self.scan_result = None
-            self.scan_error = ''
-            if self.tabs.currentIndex() == 1:
-                self.start_scan()
+        if directory is not None:
+            self.directory = directory
+            self.stocks = directory.stocks
+        self.start_history_download()
+
+    def start_history_download(self):
+        today = datetime.now(MARKET_TIMEZONE).date()
+        tickers = tuple(self.stocks)
+        self.scan_result = None
+        self.scan_error = ''
+        self.history_progress.setRange(0, len(tickers))
+        self.history_progress.setValue(0)
+        self.show_state('Preparing price history', f'Checking saved history for {len(tickers):,} stocks…')
+        self.history_progress.show()
+        worker = Worker(today.toordinal(),
+                        partial(prepare_history, tickers, today.strftime('%d-%m-%Y'), self.scan_stop),
+                        'Price history could not be prepared. Retry to resume.', report_progress=True)
+        worker.signals.progress.connect(self.update_history_download)
+        worker.signals.finished.connect(self.finish_history_download)
+        self.directory_pool.start(worker)
+
+    def update_history_download(self, progress):
+        self.history_progress.setValue(progress.completed)
+        message = f'{progress.completed:,} of {progress.total:,} stocks ready'
+        if progress.wait_seconds:
+            message += f'\nYahoo Finance rate-limited the download. Retrying {progress.ticker} in {progress.wait_seconds} seconds.'
+        elif progress.ticker:
+            message += f'\nDownloading {progress.ticker}…'
+        self.state_body.setText(message)
+
+    def finish_history_download(self, day, result, error):
+        self.preparing = False
+        if self.scan_stop.is_set():
+            return
+        if error:
+            self.show_state('Price history paused', error, retry=True)
+            return
+        self.history_date = datetime.fromordinal(day).date()
+        self.sidebar.setEnabled(True)
         self.refresh_tickers()
+        self.start_scan()
+        if self.ticker in self.stocks:
+            self.load_chart(self.ticker)
+        else:
+            self.ticker = None
+            self.chart_title.setText('Price history')
+            self.show_state('Select a ticker', 'Use the watchlist to open a price chart.')
 
     def label(self, text, name):
         label = QLabel(text)
@@ -176,10 +229,6 @@ class MainWindow(QMainWindow):
         self.chart_detail.setWordWrap(True)
         titles.addWidget(self.chart_title)
         titles.addWidget(self.chart_detail)
-        self.cache_retry = QPushButton('Refresh cached prices')
-        self.cache_retry.clicked.connect(lambda: self.load_chart(self.ticker))
-        self.cache_retry.hide()
-        titles.addWidget(self.cache_retry, alignment=Qt.AlignLeft)
         heading.addLayout(titles, 1)
 
         self.signal_panel = QWidget()
@@ -220,11 +269,16 @@ class MainWindow(QMainWindow):
         self.state_body.setAlignment(Qt.AlignCenter)
         self.state_body.setWordWrap(True)
         state.addWidget(self.state_body)
+        self.history_progress = QProgressBar()
+        self.history_progress.setAccessibleName('Price history download progress')
+        self.history_progress.setTextVisible(False)
+        self.history_progress.setFixedWidth(260)
+        state.addWidget(self.history_progress, alignment=Qt.AlignHCenter)
 
         self.retry = QPushButton('Retry')
         self.retry.setCursor(Qt.PointingHandCursor)
         self.retry.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.retry.clicked.connect(lambda: self.load_chart(self.ticker))
+        self.retry.clicked.connect(self.retry_current_state)
         state.addWidget(self.retry, alignment=Qt.AlignHCenter)
         state.addStretch()
 
@@ -270,7 +324,7 @@ class MainWindow(QMainWindow):
         scanning = is_uptrend and self.scan_running
         missing_history = result.unavailable - result.short_history if result else 0
         self.scan_progress.setVisible(scanning)
-        self.scan_retry.setVisible(is_uptrend and not scanning and bool(self.scan_error or missing_history))
+        self.scan_retry.setVisible(is_uptrend and not scanning and bool(self.scan_error))
         self.listing_import.setVisible(is_recent)
         self.match_count.setText(f'{len(matches):,}')
         self.match_count.setAccessibleName(f'{len(matches):,} matching stocks')
@@ -327,15 +381,15 @@ class MainWindow(QMainWindow):
         self.refresh_tickers()
 
     def start_scan(self):
-        if self.scan_running:
+        if self.scan_running or self.history_date is None:
             return
         self.scan_running = True
         self.scan_error = ''
         self.scan_result = None
         self.scan_tickers = tuple(self.stocks)
-        self.scan_edition = self.directory.edition
         self.scan_progress.setRange(0, len(self.scan_tickers))
-        worker = Worker(0, partial(scan_uptrends, self.scan_stop, tickers=self.scan_tickers),
+        worker = Worker(0, partial(scan_uptrends, self.scan_stop, tickers=self.scan_tickers,
+                                   cache_date=self.history_date.strftime('%d-%m-%Y')),
                         'Scan interrupted. Retry to check remaining tickers.',
                         report_progress=True)
         worker.signals.progress.connect(self.update_scan)
@@ -350,12 +404,6 @@ class MainWindow(QMainWindow):
 
     def finish_scan(self, request_id, result, error):
         self.scan_running = False
-        if self.scan_edition != self.directory.edition:
-            self.scan_result = None
-            self.scan_error = ''
-            if self.tabs.currentIndex() == 1 and not self.scan_stop.is_set():
-                self.start_scan()
-            return
         self.scan_error = error
         self.update_scan(result if result is not None else self.scan_result)
 
@@ -366,15 +414,16 @@ class MainWindow(QMainWindow):
                 self.load_chart(ticker)
 
     def load_chart(self, ticker):
+        if self.history_date is None:
+            return
         self.ticker = ticker
         self.request_id += 1
         self.chart_title.setText(ticker)
         self.chart_detail.clear()
-        self.cache_retry.hide()
         self.signal_panel.hide()
-        self.show_state('Loading chart', f'Fetching price history for {ticker}.')
+        self.show_state('Loading chart', f'Drawing {ticker} from saved prices.')
         self.chart_pool.clear()
-        worker = Worker(self.request_id, partial(charts.get_chart, ticker, stocks=self.stocks),
+        worker = Worker(self.request_id, partial(charts.get_chart, ticker, stocks=self.stocks, today=self.history_date),
                         'The chart could not be generated. Try loading it again.')
         worker.signals.finished.connect(self.finish_chart)
         self.chart_pool.start(worker)
@@ -393,7 +442,6 @@ class MainWindow(QMainWindow):
         timeframe = 'Daily / 1 year' if (INTERVAL, PERIOD) == ('1d', '1y') else f'{INTERVAL} / {PERIOD}'
         prefix = 'Cached through' if result.historical else 'Through'
         self.chart_detail.setText(f'{timeframe}\n{prefix} {result.last_session:%d %b %Y}')
-        self.cache_retry.setVisible(result.historical)
         for indicator, direction in zip(self.signal_directions, result.directions):
             label, color = {True: ('Up', UP_COLOR), False: ('Down', DOWN_COLOR), None: ('Unavailable', TEXT_COLOR)}[direction]
             indicator.setText(label)
@@ -407,7 +455,14 @@ class MainWindow(QMainWindow):
         self.state_title.setText(title)
         self.state_body.setText(message)
         self.retry.setVisible(retry)
+        self.history_progress.hide()
         self.chart_stack.setCurrentWidget(self.chart_state)
+
+    def retry_current_state(self):
+        if self.history_date is None:
+            self.start_directory_refresh()
+        elif self.ticker:
+            self.load_chart(self.ticker)
 
     def resizeEvent(self, event):
         self.sidebar.setFixedWidth(min(251, max(190, int(event.size().width() * 0.23))))
