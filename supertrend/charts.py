@@ -23,6 +23,7 @@ from .settings import (
 
 
 render_lock = Lock()
+NO_LOCAL_HISTORY = 'No usable daily prices are available in the local history.'
 
 
 class ChartUnavailable(Exception):
@@ -110,7 +111,7 @@ def get_chart(ticker: str, *, stocks=None, today=None) -> ChartResult:
         if prices.empty:
             if bars == 1:
                 raise ChartUnavailable('Yahoo Finance has one daily bar. The chart needs at least two.')
-            raise ChartUnavailable('No usable daily prices are available in the local history.')
+            raise ChartUnavailable(NO_LOCAL_HISTORY)
 
     lines = trend_lines(prices)
     directions = tuple(line.last_direction if line else None for line in lines)

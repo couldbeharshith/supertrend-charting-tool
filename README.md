@@ -15,7 +15,7 @@ Each chart shows one year of daily history, a 5-day price EMA, and the SuperTren
 
 ## Newly listed stocks
 
-The app checks the public Upstox NSE instrument file at startup and every 15 minutes while open. It downloads the directory at most once per successful daily refresh, using 06:30 IST as the start of a new edition. If Upstox is unavailable, the app prepares prices for the last successful directory or the bundled watchlist on first launch. A new listing becomes searchable once Upstox includes it and the app finishes preparing history. The app keeps previous names and symbols when it observes changes to a stock with the same ISIN. [Upstox instrument files](https://upstox.com/developer/api-documentation/instruments/)
+The app opens the last saved watchlist or its bundled directory immediately. It checks the public Upstox NSE instrument file in the background at startup and every 15 minutes while open, using 06:30 IST as the start of a new edition. New listings become searchable as soon as the directory updates. The app keeps previous names and symbols when it observes changes to a stock with the same ISIN. [Upstox instrument files](https://upstox.com/developer/api-documentation/instruments/)
 
 Open **Recent** and choose **Import listing dates** to load the last 90 days of listings from an NSE securities CSV with ISIN and Date of Listing columns. The app saves the dates locally and matches them to stocks by ISIN. Import an updated CSV to refresh the dates shown in this tab. [NSE securities downloads](https://www.nseindia.in/static/market-data/securities-available-for-trading)
 
@@ -30,9 +30,9 @@ uv sync --locked
 uv run --locked python -m supertrend
 ```
 
-At startup, the app refreshes the NSE directory when due and prepares daily price history for the entire watchlist before enabling charts or starting Uptrend. The first run can take a while. Downloads run one at a time with at least one second between tickers. If Yahoo Finance rate-limits a request, the queue pauses and retries that ticker with progressively longer waits. Successful downloads are saved as they arrive, so reopening the app or retrying after a failure resumes from the saved histories for that day.
+Search, charts with cached prices, and Uptrend are available while the app syncs daily prices in the background. Selecting a stock gives it priority in the download queue. Uptrend scans saved prices and refreshes periodically while its tab is open and new prices arrive. The app marks charts and scan results that use older prices.
 
-Charts and Uptrend read local prices. If Yahoo has no history for a stock, it is marked unavailable for the day. A chart can still display older saved prices when those exist.
+Downloads run one at a time with at least one second between tickers. If Yahoo Finance rate-limits a request, the queue pauses and retries with progressively longer waits. Downloads are saved as they arrive, so reopening the app resumes the same day's sync. A full sync can take longer on a fresh cache.
 
 Run the test suite with `uv run --locked python -m unittest discover -v`. To run the local HTTP interface, use `uv run --locked uvicorn supertrend.api:app`.
 
