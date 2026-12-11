@@ -13,6 +13,8 @@ A desktop app for charting NSE stocks and screening for agreement across three S
 
 Each chart shows one year of daily history, a 5-day price EMA, and the SuperTrend settings 10 × 1, 11 × 2, and 12 × 3. The chart header shows each indicator’s latest direction.
 
+Turn on **Nifty 750** to filter every watchlist tab to Nifty Total Market constituents available in the stock directory. The app fetches the official NSE constituent CSV and keeps a local copy for offline use. Select **☆** next to the chart title or use the ticker’s context menu to save it to the **★** tab. Stars are saved on the device. When the sidebar is narrow, use the tab arrows to scroll. [Nifty Total Market](https://www.niftyindices.com/indices/equity/broad-based-indices/nifty-total-market)
+
 ## Newly listed stocks
 
 The app opens the last saved watchlist or its bundled directory immediately. It checks the public Upstox NSE instrument file in the background at startup and every 15 minutes while open, using 06:30 IST as the start of a new edition. New listings become searchable as soon as the directory updates. The app keeps previous names and symbols when it observes changes to a stock with the same ISIN. [Upstox instrument files](https://upstox.com/developer/api-documentation/instruments/)

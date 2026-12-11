@@ -47,6 +47,15 @@ QPushButton {
     padding: 5px 10px;
 }
 QPushButton:hover { background: #2a333d; }
+QPushButton#niftyToggle {
+    background: transparent; color: $text; border-radius: 4px;
+    padding: 3px 7px; font-size: 12px;
+}
+QPushButton#niftyToggle:checked { background: #343028; color: $accent; border-color: $accent; }
+QPushButton#tickerStar { background: transparent; color: $accent; font-size: 20px; padding: 0; }
+QPushButton#tickerStar:hover, QPushButton#niftyToggle:hover { background: #2a333d; }
+QTabBar QToolButton { background: $rail; border: 0; }
+QTabBar::scroller { width: 28px; }
 QProgressBar { background: $rule; border: 0; max-height: 2px; }
 QProgressBar::chunk { background: $accent; }
 ''').substitute(chart=CHART_BG, rail=RAIL_BG, rule=RULE_COLOR, ink=INK_COLOR,

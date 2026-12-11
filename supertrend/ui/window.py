@@ -1,22 +1,31 @@
 from datetime import datetime
+from enum import IntEnum
 from functools import partial
 from threading import Event
 
-from PyQt5.QtCore import QSignalBlocker, QThreadPool, QTimer, Qt
+from PyQt5.QtCore import QSettings, QSignalBlocker, QThreadPool, QTimer, Qt
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
     QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
 )
 
 from .. import charts
 from ..market.history import prepare_history
 from ..market.listings import RECENT_DAYS, import_listing_dates, load_listing_dates, recent_stocks
+from ..market.nifty import load_constituents, refresh_constituents
 from ..market.stocks import directory_edition, load_directory, refresh_directory, search_stocks
 from ..scanner import scan_uptrends
 from ..settings import DOWN_COLOR, INDICATOR_LENGTHS, INTERVAL, MARKET_TIMEZONE, PERIOD, TEXT_COLOR, UP_COLOR
 from .chart_view import ChartView
 from .workers import Worker
+
+
+class WatchlistTab(IntEnum):
+    ALL = 0
+    UPTREND = 1
+    RECENT = 2
+    STARRED = 3
 
 
 class MainWindow(QMainWindow):
@@ -25,6 +34,11 @@ class MainWindow(QMainWindow):
         self.setWindowTitle('SuperTrend — NSE charts')
 
         self.ticker = None
+        self.preferences = QSettings('SuperTrend', 'Charting Tool')
+        self.starred = set(self.preferences.value('starredTickers', [], type=list))
+        self.nifty_members = load_constituents()
+        self.nifty_loading = False
+        self.nifty_error = ''
         self.directory = load_directory()
         self.stocks = self.directory.stocks
         self.preparing = False
@@ -44,6 +58,8 @@ class MainWindow(QMainWindow):
         self.scan_tickers = ()
         self.directory_pool = QThreadPool(self)
         self.directory_pool.setMaxThreadCount(1)
+        self.nifty_pool = QThreadPool(self)
+        self.nifty_pool.setMaxThreadCount(1)
         self.chart_pool = QThreadPool(self)
         self.chart_pool.setMaxThreadCount(1)
         self.scan_pool = QThreadPool(self)
@@ -139,7 +155,7 @@ class MainWindow(QMainWindow):
             self.load_chart(self.ticker)
 
     def refresh_stale_scan(self):
-        if self.tabs.currentIndex() == 1 and self.scan_stale and not self.scan_error:
+        if self.tabs.currentIndex() == WatchlistTab.UPTREND and self.scan_stale and not self.scan_error:
             self.start_scan()
 
     def label(self, text, name):
@@ -172,14 +188,26 @@ class MainWindow(QMainWindow):
         self.search.returnPressed.connect(self.select_first_match)
         controls.addWidget(self.search)
 
+        self.nifty_toggle = QPushButton('Nifty 750')
+        self.nifty_toggle.setObjectName('niftyToggle')
+        self.nifty_toggle.setCheckable(True)
+        self.nifty_toggle.setToolTip('Show only Nifty Total Market constituents in every tab')
+        self.nifty_toggle.toggled.connect(self.change_nifty_filter)
+        controls.addWidget(self.nifty_toggle, alignment=Qt.AlignLeft)
+
         self.tabs = QTabBar()
         self.tabs.setAccessibleName('Watchlist filter')
         self.tabs.setDrawBase(False)
-        self.tabs.setUsesScrollButtons(False)
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.setExpanding(False)
+        self.tabs.setMinimumWidth(0)
         self.tabs.addTab('All')
         self.tabs.addTab('Uptrend')
         self.tabs.addTab('Recent')
-        self.tabs.setTabToolTip(2, 'Recently listed NSE stocks')
+        self.tabs.setTabToolTip(WatchlistTab.RECENT, 'Recently listed NSE stocks')
+        self.tabs.addTab('★')
+        self.tabs.setTabToolTip(WatchlistTab.STARRED, 'Starred stocks')
+        self.tabs.setAccessibleTabName(WatchlistTab.STARRED, 'Starred stocks')
         self.tabs.currentChanged.connect(self.change_tab)
         controls.addWidget(self.tabs)
         layout.addLayout(controls)
@@ -188,6 +216,8 @@ class MainWindow(QMainWindow):
         self.ticker_list.setAccessibleName('NSE tickers')
         self.ticker_list.setUniformItemSizes(True)
         self.ticker_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.ticker_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.ticker_list.customContextMenuRequested.connect(self.show_ticker_menu)
         self.ticker_list.currentItemChanged.connect(self.select_ticker)
         layout.addWidget(self.ticker_list, 1)
 
@@ -242,7 +272,17 @@ class MainWindow(QMainWindow):
         self.chart_title = self.label('Price history', 'chartTitle')
         self.chart_detail = self.label('', 'muted')
         self.chart_detail.setWordWrap(True)
-        titles.addWidget(self.chart_title)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(10)
+        title_row.addWidget(self.chart_title)
+        self.star_button = QPushButton('☆')
+        self.star_button.setObjectName('tickerStar')
+        self.star_button.setFixedSize(34, 34)
+        self.star_button.clicked.connect(lambda: self.toggle_star(self.ticker))
+        self.star_button.hide()
+        title_row.addWidget(self.star_button)
+        title_row.addStretch()
+        titles.addLayout(title_row)
         titles.addWidget(self.chart_detail)
         heading.addLayout(titles, 1)
 
@@ -298,18 +338,27 @@ class MainWindow(QMainWindow):
         return card
 
     def refresh_tickers(self):
-        is_uptrend = self.tabs.currentIndex() == 1
-        is_recent = self.tabs.currentIndex() == 2
+        tab = self.tabs.currentIndex()
+        is_uptrend = tab == WatchlistTab.UPTREND
+        is_recent = tab == WatchlistTab.RECENT
+        is_starred = tab == WatchlistTab.STARRED
+        nifty_only = self.nifty_toggle.isChecked()
         result = self.scan_result
         if is_recent:
             stocks = recent_stocks(self.stocks.values(), self.listing_dates)
         elif is_uptrend:
             stocks = [self.stocks[ticker] for ticker in (result.tickers if result else ()) if ticker in self.stocks]
+        elif is_starred:
+            stocks = [stock for stock in self.stocks.values() if stock.ticker in self.starred]
         else:
             stocks = self.stocks.values()
+        if nifty_only:
+            stocks = [stock for stock in stocks if stock.symbol in self.nifty_members]
         search = self.search.text().strip()
         matches = search_stocks(stocks, search)
-        rows = tuple((stock, self.listing_dates[stock.isin] if is_recent else None) for stock in matches)
+        rows = tuple((stock, self.listing_dates[stock.isin] if is_recent else None,
+                      not is_starred and stock.ticker in self.starred)
+                     for stock in matches)
 
         if rows != self.visible_tickers:
             self.visible_tickers = rows
@@ -317,8 +366,8 @@ class MainWindow(QMainWindow):
             scroll = scrollbar.value()
             with QSignalBlocker(self.ticker_list):
                 self.ticker_list.clear()
-                for stock, listed in rows:
-                    label = stock.symbol
+                for stock, listed, starred in rows:
+                    label = f'{stock.symbol}  ★' if starred else stock.symbol
                     if listed:
                         label += f'\n{listed:%d %b %Y}'
                     item = QListWidgetItem(label)
@@ -369,12 +418,65 @@ class MainWindow(QMainWindow):
         if not is_uptrend and self.directory_error:
             source = 'saved' if self.directory.edition else 'bundled'
             status += f'\nRefresh failed. Showing {source} stocks.'
+        if is_starred and not self.starred:
+            status = 'Star a stock beside its chart title.'
+        elif is_starred and nifty_only and not stocks:
+            status = 'No starred Nifty 750 stocks.'
+        if nifty_only and self.nifty_error:
+            status += f'\n{self.nifty_error}'
+        elif nifty_only and self.nifty_loading and not self.nifty_members:
+            status = 'Loading Nifty 750 constituents…'
         self.sidebar_status.setText(status.strip())
         self.sidebar_status.setVisible(bool(status))
         self.sync_status.setVisible(self.preparing or bool(self.history_error))
         self.history_progress.setVisible(self.preparing)
         self.history_retry.setVisible(bool(self.history_error))
         self.sidebar_footer.setVisible(bool(status) or scanning or is_recent or self.preparing or bool(self.history_error))
+
+    def change_nifty_filter(self, enabled):
+        if enabled and not self.nifty_loading:
+            self.nifty_loading = True
+            self.nifty_error = ''
+            worker = Worker(0, refresh_constituents, 'Could not download the Nifty 750 list.')
+            worker.signals.finished.connect(self.finish_nifty_refresh)
+            self.nifty_pool.start(worker)
+        self.refresh_tickers()
+
+    def finish_nifty_refresh(self, request_id, members, error):
+        self.nifty_loading = False
+        if members is not None:
+            self.nifty_members = members
+        if error:
+            self.nifty_error = ('Using the saved Nifty 750 list.' if self.nifty_members else
+                                'Nifty 750 list unavailable. Toggle the filter to retry.')
+        self.refresh_tickers()
+
+    def toggle_star(self, ticker):
+        if ticker is None:
+            return
+        self.starred.symmetric_difference_update({ticker})
+        self.preferences.setValue('starredTickers', sorted(self.starred))
+        self.preferences.sync()
+        self.update_star_button()
+        self.refresh_tickers()
+
+    def update_star_button(self):
+        starred = self.ticker in self.starred
+        label = 'Remove star' if starred else 'Star this stock'
+        self.star_button.setText('★' if starred else '☆')
+        self.star_button.setAccessibleName(label)
+        self.star_button.setToolTip(label)
+        self.star_button.setVisible(self.ticker is not None)
+
+    def show_ticker_menu(self, position):
+        item = self.ticker_list.itemAt(position)
+        if item is None:
+            return
+        ticker = item.data(Qt.UserRole)
+        menu = QMenu(self.ticker_list)
+        action = menu.addAction('Remove star' if ticker in self.starred else 'Star this stock')
+        if menu.exec_(self.ticker_list.viewport().mapToGlobal(position)) == action:
+            self.toggle_star(ticker)
 
     def import_listings(self):
         paths, _ = QFileDialog.getOpenFileNames(self, 'Import NSE securities CSV files', '', 'CSV files (*.csv)')
@@ -392,7 +494,7 @@ class MainWindow(QMainWindow):
             self.ticker_list.setCurrentRow(0)
 
     def change_tab(self, index):
-        if index == 1 and (self.scan_result is None or self.scan_stale) and not self.scan_error:
+        if index == WatchlistTab.UPTREND and (self.scan_result is None or self.scan_stale) and not self.scan_error:
             self.start_scan()
         self.refresh_tickers()
 
@@ -416,7 +518,7 @@ class MainWindow(QMainWindow):
 
     def update_scan(self, result):
         self.scan_result = result
-        if self.tabs.currentIndex() == 1:
+        if self.tabs.currentIndex() == WatchlistTab.UPTREND:
             self.refresh_tickers()
 
     def finish_scan(self, request_id, result, error):
@@ -432,6 +534,7 @@ class MainWindow(QMainWindow):
 
     def load_chart(self, ticker):
         self.ticker = ticker
+        self.update_star_button()
         self.request_id += 1
         self.chart_title.setText(ticker)
         self.chart_detail.clear()
