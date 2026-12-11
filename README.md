@@ -13,6 +13,14 @@ A desktop app for charting NSE stocks and screening for agreement across three S
 
 Each chart shows one year of daily history, a 5-day price EMA, and the SuperTrend settings 10 × 1, 11 × 2, and 12 × 3. The chart header shows each indicator’s latest direction.
 
+## Newly listed stocks
+
+The app checks the public Upstox NSE instrument file in the background after startup and every 15 minutes while open. It downloads the directory at most once per successful daily refresh, using 06:30 IST as the start of a new edition. The last successful directory is available offline. On first launch, the bundled watchlist is available while the download runs. A new listing is searchable as soon as Upstox includes it. The app keeps previous names and symbols when it observes changes to a stock with the same ISIN. [Upstox instrument files](https://upstox.com/developer/api-documentation/instruments/)
+
+Open **Recent** and choose **Import listing dates** to load the last 90 days of listings from an NSE securities CSV with ISIN and Date of Listing columns. The app saves the dates locally and matches them to stocks by ISIN. Import an updated CSV to refresh the dates shown in this tab. [NSE securities downloads](https://www.nseindia.in/static/market-data/securities-available-for-trading)
+
+Yahoo Finance supplies the daily prices separately. A newly listed stock can appear in search while it waits for two daily bars to draw a chart. The full Uptrend check needs 12 daily bars.
+
 ## Run locally
 
 With Python 3.13 and `uv` installed, run these commands from the repository root.
@@ -23,3 +31,5 @@ uv run --locked python Code/main.py
 ```
 
 Price history comes from Yahoo Finance and is cached locally. When the app displays older cached prices, it marks the chart with the date of the last session.
+
+Run the stock directory tests with `uv run --locked python -m unittest discover -s Code`.
