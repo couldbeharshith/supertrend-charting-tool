@@ -87,3 +87,25 @@ class StockDirectoryTests(TestCase):
         stop.wait.assert_any_call(history.RATE_LIMIT_BACKOFF[0])
         progress.assert_any_call(history.HistoryProgress(0, 2, first, history.RATE_LIMIT_BACKOFF[0]))
         progress.assert_called_with(history.HistoryProgress(2, 2))
+
+    def test_selected_stock_moves_ahead_of_background_downloads(self):
+        first, selected = 'FIRST.NS', 'SELECTED.NS'
+        progress = Mock()
+        with patch.object(history.yf, 'Ticker') as request, patch.object(history, 'REQUEST_INTERVAL', 0):
+            request.return_value.history.return_value = pd.DataFrame()
+            history.prepare_history((first, selected), '01-01-2026', Event(), progress,
+                                    preferred_ticker=lambda: selected)
+        self.assertEqual([call.args[0] for call in request.call_args_list], [selected, first])
+
+    def test_uptrend_uses_older_history_during_background_sync(self):
+        ticker = self.stock.ticker
+        prices = pd.DataFrame({'High': range(2, 17), 'Low': range(15), 'Close': range(1, 16)},
+                              index=pd.date_range('2026-01-01', periods=15))
+        path = history._history_path(ticker, '15-01-2026')
+        path.parent.mkdir(parents=True)
+        prices.to_pickle(path)
+        with patch.object(history.yf, 'Ticker') as request:
+            result = scanner.scan_uptrends(tickers=(ticker,), cache_date='16-01-2026')
+        request.assert_not_called()
+        self.assertEqual(result.cached_history, 1)
+        self.assertEqual(result.unavailable, 0)

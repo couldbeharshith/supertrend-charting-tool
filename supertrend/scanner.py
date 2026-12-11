@@ -16,6 +16,7 @@ class ScanResult:
     checked: int
     unavailable: int
     short_history: int = 0
+    cached_history: int = 0
 
 
 def _in_uptrend(prices):
@@ -34,6 +35,9 @@ def scan_uptrends(stop: Event | None = None, progress=None, *, tickers=None, cac
     short_history = 0
     next_report = 0
     required_bars = max(length for length, _ in INDICATOR_LENGTHS)
+    today = datetime.strptime(cache_date, '%d-%m-%Y').date()
+    older_dates = history.older_cache_dates(today)
+    cached_history = 0
 
     def record(ticker, result, bars):
         nonlocal checked, short_history, next_report
@@ -45,13 +49,17 @@ def scan_uptrends(stop: Event | None = None, progress=None, *, tickers=None, cac
             if 0 < bars < required_bars:
                 short_history += 1
         if progress and (monotonic() >= next_report or (result is True and len(matches) == 1)):
-            progress(ScanResult(tuple(sorted(matches)), checked, len(unavailable), short_history))
+            progress(ScanResult(tuple(sorted(matches)), checked, len(unavailable), short_history, cached_history))
             next_report = monotonic() + 0.25
 
     for ticker in tickers:
         if stop.is_set():
             break
         prices = history.cached_prices(ticker, cache_date)
+        if prices.empty:
+            prices, _ = history.older_prices(ticker, today, older_dates)
+            if not prices.empty:
+                cached_history += 1
         record(ticker, _in_uptrend(prices), len(prices))
 
     matches = tuple(sorted(matches))
@@ -59,7 +67,7 @@ def scan_uptrends(stop: Event | None = None, progress=None, *, tickers=None, cac
         write_cache(LOG_DIR / f'UptrendTickers_{cache_date}.csv', 'w',
                     lambda file: writer(file).writerows([ticker.removesuffix('.NS')] for ticker in matches))
         write_cache(LOG_DIR / 'ErrorTickers.csv', 'w', lambda file: writer(file).writerows([ticker] for ticker in unavailable))
-    return ScanResult(matches, checked, len(unavailable), short_history)
+    return ScanResult(matches, checked, len(unavailable), short_history, cached_history)
 
 
 if __name__ == '__main__':

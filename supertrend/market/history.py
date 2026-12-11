@@ -29,6 +29,7 @@ class HistoryProgress:
     total: int
     ticker: str = ''
     wait_seconds: int = 0
+    saved_ticker: str = ''
 
 
 def _clean_prices(df):
@@ -70,14 +71,19 @@ def cached_prices(ticker, cache_date):
     return pd.DataFrame() if prices is None else prices
 
 
-def prepare_history(tickers, cache_date, stop, progress):
-    """Fill the entire daily cache before allowing consumers to process it."""
-    total = len(tickers)
+def prepare_history(tickers, cache_date, stop, progress, *, preferred_ticker=None):
+    """Fill the daily cache, giving the selected chart the next available request."""
+    pending = dict.fromkeys(tickers)
+    total = len(pending)
     next_request = 0.0
     last_report = 0.0
-    for completed, ticker in enumerate(tickers):
+    while pending:
         if stop.is_set():
             return
+        completed = total - len(pending)
+        preferred = preferred_ticker() if preferred_ticker else None
+        ticker = preferred if preferred in pending else next(iter(pending))
+        del pending[ticker]
         path = _history_path(ticker, cache_date)
         if _read_prices(path) is not None:
             if monotonic() - last_report >= 0.25:
@@ -111,13 +117,14 @@ def prepare_history(tickers, cache_date, stop, progress):
                 continue
             prices = _clean_prices(prices)
             write_cache(path, 'wb', lambda file: dump(prices, file))
+            progress(HistoryProgress(completed + 1, total, saved_ticker=ticker))
             break
         else:
             return
     progress(HistoryProgress(total, total))
 
 
-def older_prices(ticker, today):
+def older_cache_dates(today):
     def folder_date(name):
         try:
             return datetime.strptime(name, '%d-%m-%Y').date()
@@ -125,9 +132,13 @@ def older_prices(ticker, today):
             return date.min
 
     dates = [folder.name for folder in HISTORY_DIR.iterdir() if folder.is_dir()] if HISTORY_DIR.is_dir() else []
-    for cache_date in sorted(dates, key=folder_date, reverse=True):
-        if date.min < folder_date(cache_date) < today:
-            prices = cached_prices(ticker, cache_date)
-            if len(prices) >= 2:
-                return prices, cache_date
+    return tuple(cache_date for day, cache_date in sorted(
+        ((folder_date(name), name) for name in dates), reverse=True) if date.min < day < today)
+
+
+def older_prices(ticker, today, cache_dates=None):
+    for cache_date in older_cache_dates(today) if cache_dates is None else cache_dates:
+        prices = cached_prices(ticker, cache_date)
+        if len(prices) >= 2:
+            return prices, cache_date
     return pd.DataFrame(), today.strftime('%d-%m-%Y')
