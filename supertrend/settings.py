@@ -1,13 +1,14 @@
-from datetime import date
+from datetime import timedelta, timezone
 from pathlib import Path
-from pickle import load
 
 
-DATABASE = Path(__file__).resolve().parent.parent / 'Database'
-with (DATABASE / 'Init Data' / 'Tickers.bin').open('rb') as f:
-    TICKERS = tuple(sorted(symbol + '.NS' for symbol in load(f)))
+PACKAGE_DIR = Path(__file__).resolve().parent
+DATA_DIR = PACKAGE_DIR / 'data'
+RUNTIME_DIR = PACKAGE_DIR.parent / 'runtime'
+CACHE_DIR = RUNTIME_DIR / 'cache'
+LOG_DIR = RUNTIME_DIR / 'logs'
+MARKET_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
 
-TODAY = date.today().strftime('%d-%m-%Y')
 PERIOD = '1y'
 INTERVAL = '1d'
 INDICATOR_LENGTHS = ((10, 1), (11, 2), (12, 3))

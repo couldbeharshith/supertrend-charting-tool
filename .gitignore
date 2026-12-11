@@ -16,7 +16,8 @@ __pycache__/
 .env.*
 !.env.example
 
-# Downloaded prices, rendered charts, and scan logs
+# Local data and logs, including pre-migration downloads
+/runtime/
 /Database/Temp/
 /Database/Logs/
 

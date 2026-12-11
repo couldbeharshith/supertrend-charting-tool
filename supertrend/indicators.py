@@ -1,5 +1,10 @@
-import pandas as pd
+from dataclasses import dataclass
+
 import numpy as np
+import pandas as pd
+
+from .settings import INDICATOR_LENGTHS
+
 
 class SuperTrend:
     def __init__(
@@ -82,3 +87,28 @@ class SuperTrend:
 
     def __str__(self) -> str:
         return f'SuperTrend_{self.length}_{self.multiplier}_{self.ticker}'
+
+
+@dataclass(frozen=True)
+class TrendLine:
+    values: np.ndarray
+    rising: np.ndarray
+
+    @property
+    def last_direction(self) -> bool | None:
+        if len(self.values) < 2 or not np.isfinite(self.values[-2:]).all():
+            return None
+        return bool(self.rising[-1])
+
+
+def trend_lines(prices):
+    lines = []
+    for length, multiplier in INDICATOR_LENGTHS:
+        indicator = SuperTrend(prices, length=length, multiplier=multiplier).indicatorData
+        if indicator.empty:
+            lines.append(None)
+            continue
+        key = f'{length}_{multiplier}'
+        lines.append(TrendLine(indicator[f'Supertrend_{key}'].to_numpy(),
+                               indicator[f'TrendDirec_{key}'].to_numpy(dtype=bool)))
+    return lines

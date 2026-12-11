@@ -12,6 +12,9 @@ dependencies = [
     "pillow==11.2.1",
     "pydantic>=2.13.4",
     "pyqt5==5.15.11",
+    # Windows wheels stop at 5.15.2. Apple Silicon wheels start at 5.15.11.
+    "pyqt5-qt5==5.15.2 ; sys_platform == 'win32'",
+    "pyqt5-qt5>=5.15.11 ; sys_platform == 'darwin'",
     "uvicorn>=0.47.0",
     "yfinance==0.2.63",
 ]
