@@ -357,8 +357,9 @@ class MainWindow(QMainWindow):
                 scrollbar.setValue(scroll)
 
         scanning = is_uptrend and self.scan_running
+        missing_history = result.unavailable - result.short_history if result else 0
         self.scan_progress.setVisible(scanning)
-        self.scan_retry.setVisible(is_uptrend and not scanning and bool(self.scan_error or (result and result.unavailable)))
+        self.scan_retry.setVisible(is_uptrend and not scanning and bool(self.scan_error or missing_history))
         self.listing_import.setVisible(is_recent)
         status = '1 ticker' if len(matches) == 1 else f'{len(matches):,} tickers'
         if search and not matches:
@@ -371,9 +372,12 @@ class MainWindow(QMainWindow):
             status = self.scan_error
         elif is_uptrend and result:
             if not result.tickers and not search:
-                status = 'No tickers with all 3 trends up' if result.unavailable < result.checked else 'Price history unavailable'
-            if result.unavailable:
-                status += f'\n{result.unavailable:,} without usable history'
+                status = 'No tickers with all 3 trends up' if result.unavailable < result.checked else 'No usable Uptrend results'
+            if result.short_history:
+                required_bars = max(length for length, _ in INDICATOR_LENGTHS)
+                status += f'\n{result.short_history:,} waiting for {required_bars} daily bars'
+            if missing_history:
+                status += f'\n{missing_history:,} without usable history'
         if is_recent:
             if self.listing_error:
                 status = self.listing_error

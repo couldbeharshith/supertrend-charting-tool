@@ -52,6 +52,7 @@ class ScanResult:
     tickers: tuple[str, ...]
     checked: int
     unavailable: int
+    short_history: int = 0
 
 
 @dataclass(frozen=True)
@@ -247,17 +248,21 @@ def init(stop: Event | None = None, progress=None, *, tickers=None) -> ScanResul
     tickers = tuple(load_directory().stocks) if tickers is None else tickers
     matches, unavailable, missing = [], [], []
     checked = 0
+    short_history = 0
     next_report = 0
+    required_bars = max(length for length, _ in INDICATOR_LENGTHS)
 
-    def record(ticker, result):
-        nonlocal checked, next_report
+    def record(ticker, result, bars):
+        nonlocal checked, short_history, next_report
         checked += 1
         if result is True:
             matches.append(ticker)
         elif result is None:
             unavailable.append(ticker)
+            if 0 < bars < required_bars:
+                short_history += 1
         if progress and (monotonic() >= next_report or (result is True and len(matches) == 1)):
-            progress(ScanResult(tuple(sorted(matches)), checked, len(unavailable)))
+            progress(ScanResult(tuple(sorted(matches)), checked, len(unavailable), short_history))
             next_report = monotonic() + 0.25
 
     for ticker in tickers:
@@ -267,19 +272,22 @@ def init(stop: Event | None = None, progress=None, *, tickers=None) -> ScanResul
         if len(prices) < 2:
             missing.append(ticker)
         else:
-            record(ticker, _in_uptrend(prices))
+            record(ticker, _in_uptrend(prices), len(prices))
 
     if missing and not stop.is_set():
         with ThreadPoolExecutor(max_workers=8) as executor:
             def fetch(ticker):
-                return _in_uptrend(_current_prices(ticker)) if not stop.is_set() else None
+                if stop.is_set():
+                    return None, 0
+                prices = _current_prices(ticker)
+                return _in_uptrend(prices), len(prices)
 
             pending = {executor.submit(fetch, ticker): ticker for ticker in missing}
             for future in as_completed(pending):
                 if stop.is_set():
                     executor.shutdown(cancel_futures=True)
                     break
-                record(pending[future], future.result())
+                record(pending[future], *future.result())
 
     matches = tuple(sorted(matches))
     if not stop.is_set():
@@ -287,7 +295,7 @@ def init(stop: Event | None = None, progress=None, *, tickers=None) -> ScanResul
         write_cache(log_dir / f'UptrendTickers_{TODAY}.csv', 'w',
                     lambda file: writer(file).writerows([ticker.removesuffix('.NS')] for ticker in matches))
         write_cache(log_dir / 'ErrorTickers.csv', 'w', lambda file: writer(file).writerows([ticker] for ticker in unavailable))
-    return ScanResult(matches, checked, len(unavailable))
+    return ScanResult(matches, checked, len(unavailable), short_history)
 
 
 if __name__ == '__main__':
