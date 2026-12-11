@@ -96,21 +96,21 @@ def _valid_image(path):
         return False
 
 
-def get_chart(ticker: str, *, stocks=None) -> ChartResult:
+def get_chart(ticker: str, *, stocks=None, today=None) -> ChartResult:
     stocks = load_directory().stocks if stocks is None else stocks
     if ticker not in stocks:
         raise ChartUnavailable('This ticker is missing from the NSE watchlist.')
 
-    today = datetime.now(MARKET_TIMEZONE).date()
+    today = today or datetime.now(MARKET_TIMEZONE).date()
     current_date = cache_date = today.strftime('%d-%m-%Y')
-    prices = history.current_prices(ticker, cache_date)
+    prices = history.cached_prices(ticker, cache_date)
     if len(prices) < 2:
         bars = len(prices)
         prices, cache_date = history.older_prices(ticker, today)
         if prices.empty:
             if bars == 1:
                 raise ChartUnavailable('Yahoo Finance has one daily bar. The chart needs at least two.')
-            raise ChartUnavailable('Yahoo Finance returned no usable daily prices. Select Retry to try again.')
+            raise ChartUnavailable('No usable daily prices are available in the local history.')
 
     lines = trend_lines(prices)
     directions = tuple(line.last_direction if line else None for line in lines)

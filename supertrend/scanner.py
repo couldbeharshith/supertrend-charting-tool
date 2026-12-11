@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from csv import writer
 from dataclasses import dataclass
 from datetime import datetime
@@ -26,11 +25,11 @@ def _in_uptrend(prices):
     return None if None in directions else all(directions)
 
 
-def scan_uptrends(stop: Event | None = None, progress=None, *, tickers=None) -> ScanResult:
+def scan_uptrends(stop: Event | None = None, progress=None, *, tickers=None, cache_date=None) -> ScanResult:
     stop = stop if stop is not None else Event()
     tickers = tuple(stocks.load_directory().stocks) if tickers is None else tickers
-    cache_date = datetime.now(MARKET_TIMEZONE).strftime('%d-%m-%Y')
-    matches, unavailable, missing = [], [], []
+    cache_date = cache_date or datetime.now(MARKET_TIMEZONE).strftime('%d-%m-%Y')
+    matches, unavailable = [], []
     checked = 0
     short_history = 0
     next_report = 0
@@ -53,25 +52,7 @@ def scan_uptrends(stop: Event | None = None, progress=None, *, tickers=None) -> 
         if stop.is_set():
             break
         prices = history.cached_prices(ticker, cache_date)
-        if len(prices) < 2:
-            missing.append(ticker)
-        else:
-            record(ticker, _in_uptrend(prices), len(prices))
-
-    if missing and not stop.is_set():
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            def fetch(ticker):
-                if stop.is_set():
-                    return None, 0
-                prices = history.current_prices(ticker, cache_date)
-                return _in_uptrend(prices), len(prices)
-
-            pending = {executor.submit(fetch, ticker): ticker for ticker in missing}
-            for future in as_completed(pending):
-                if stop.is_set():
-                    executor.shutdown(cancel_futures=True)
-                    break
-                record(pending[future], *future.result())
+        record(ticker, _in_uptrend(prices), len(prices))
 
     matches = tuple(sorted(matches))
     if not stop.is_set():

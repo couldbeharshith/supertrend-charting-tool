@@ -1,12 +1,13 @@
 import logging
+from dataclasses import dataclass
 from datetime import date, datetime
 from pickle import PickleError, dump, load
-from threading import Lock
+from time import monotonic
 
 import numpy as np
 import pandas as pd
 import yfinance as yf
-from yfinance.exceptions import YFTickerMissingError
+from yfinance.exceptions import YFRateLimitError, YFTickerMissingError
 
 from ..cache import write_cache
 from ..settings import HISTORY_DIR, INTERVAL, PERIOD
@@ -14,7 +15,20 @@ from ..settings import HISTORY_DIR, INTERVAL, PERIOD
 
 logger = logging.getLogger(__name__)
 PRICE_COLUMNS = ['High', 'Low', 'Close']
-price_locks = [Lock() for _ in range(64)]
+REQUEST_INTERVAL = 1.0
+RATE_LIMIT_BACKOFF = (60, 120, 240, 480, 900)
+
+
+class HistoryPreparationError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class HistoryProgress:
+    completed: int
+    total: int
+    ticker: str = ''
+    wait_seconds: int = 0
 
 
 def _clean_prices(df):
@@ -39,34 +53,68 @@ def _history_path(ticker, cache_date):
 def _read_prices(path):
     try:
         with path.open('rb') as file:
-            return _clean_prices(load(file))
+            saved = load(file)
+        if isinstance(saved, pd.DataFrame):
+            if saved.empty:
+                return saved
+            cleaned = _clean_prices(saved)
+            if not cleaned.empty:
+                return cleaned
     except (OSError, EOFError, PickleError, ValueError, ImportError, AttributeError):
-        return pd.DataFrame()
+        pass
+    return None
 
 
 def cached_prices(ticker, cache_date):
-    return _read_prices(_history_path(ticker, cache_date))
+    prices = _read_prices(_history_path(ticker, cache_date))
+    return pd.DataFrame() if prices is None else prices
 
 
-def current_prices(ticker, cache_date):
-    path = _history_path(ticker, cache_date)
-    with price_locks[hash(ticker) % len(price_locks)]:
-        prices = cached_prices(ticker, cache_date)
-        if len(prices) >= 2:
-            return prices
+def prepare_history(tickers, cache_date, stop, progress):
+    """Fill the entire daily cache before allowing consumers to process it."""
+    total = len(tickers)
+    next_request = 0.0
+    last_report = 0.0
+    for completed, ticker in enumerate(tickers):
+        if stop.is_set():
+            return
+        path = _history_path(ticker, cache_date)
+        if _read_prices(path) is not None:
+            if monotonic() - last_report >= 0.25:
+                progress(HistoryProgress(completed + 1, total))
+                last_report = monotonic()
+            continue
 
-        try:
-            history = yf.Ticker(ticker).history(period=PERIOD, interval=INTERVAL, timeout=8, raise_errors=True)
-        except YFTickerMissingError as exc:
-            logger.debug('No Yahoo Finance price history for %s: %s', ticker, exc)
-            return pd.DataFrame()
-        except Exception as exc:
-            logger.warning('Yahoo Finance history request failed for %s: %s', ticker, exc)
-            return pd.DataFrame()
-        prices = _clean_prices(history)
-        if len(prices) >= 2:
+        rate_limits = 0
+        failures = 0
+        while not stop.wait(max(0, next_request - monotonic())):
+            progress(HistoryProgress(completed, total, ticker))
+            next_request = monotonic() + REQUEST_INTERVAL
+            try:
+                prices = yf.Ticker(ticker).history(period=PERIOD, interval=INTERVAL, timeout=8, raise_errors=True)
+            except YFRateLimitError:
+                delay = RATE_LIMIT_BACKOFF[min(rate_limits, len(RATE_LIMIT_BACKOFF) - 1)]
+                rate_limits += 1
+                logger.warning('Yahoo Finance rate limit at %s. Pausing history downloads for %s seconds.', ticker, delay)
+                progress(HistoryProgress(completed, total, ticker, delay))
+                if stop.wait(delay):
+                    return
+                continue
+            except YFTickerMissingError:
+                prices = pd.DataFrame()
+            except Exception as exc:
+                failures += 1
+                if failures == 3:
+                    raise HistoryPreparationError(f'Yahoo Finance could not download {ticker}. Retry to resume.') from exc
+                if stop.wait(5 * failures):
+                    return
+                continue
+            prices = _clean_prices(prices)
             write_cache(path, 'wb', lambda file: dump(prices, file))
-        return prices
+            break
+        else:
+            return
+    progress(HistoryProgress(total, total))
 
 
 def older_prices(ticker, today):

@@ -4,10 +4,12 @@ import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
+from yfinance.exceptions import YFRateLimitError
 
 from supertrend import charts, scanner
 from supertrend.market import history, listings, stocks
@@ -59,12 +61,29 @@ class StockDirectoryTests(TestCase):
                               index=pd.to_datetime(['2026-01-01', '2026-01-02']))
         directory = stocks.StockDirectory({ticker: self.stock})
         with patch.object(charts, 'load_directory', return_value=directory):
-            with patch.object(history, 'current_prices', return_value=prices.iloc[:1]):
+            with patch.object(history, 'cached_prices', return_value=prices.iloc[:1]):
                 with self.assertRaisesRegex(charts.ChartUnavailable, 'one daily bar'):
                     charts.get_chart(ticker)
-            with patch.object(history, 'current_prices', return_value=prices):
+            with patch.object(history, 'cached_prices', return_value=prices), patch.object(history.yf, 'Ticker') as request:
                 chart = charts.get_chart(ticker)
                 scan = scanner.scan_uptrends(tickers=(ticker,))
+            request.assert_not_called()
         self.assertTrue(chart.path.is_file())
         self.assertEqual(chart.directions, (None, None, None))
         self.assertEqual(scan, scanner.ScanResult((), 1, 1, short_history=1))
+
+    def test_history_queue_retries_the_rate_limited_stock_before_moving_on(self):
+        first, second = 'FIRST.NS', 'SECOND.NS'
+        stop = Mock(wraps=Event())
+        stop.wait.return_value = False
+        progress = Mock()
+        date_key = '01-01-2026'
+        no_prices = pd.DataFrame()
+        with patch.object(history.yf, 'Ticker') as request:
+            request.return_value.history.side_effect = [YFRateLimitError(), no_prices, no_prices]
+            history.prepare_history((first, second), date_key, stop, progress)
+            history.prepare_history((first, second), date_key, stop, progress)
+        self.assertEqual([call.args[0] for call in request.call_args_list], [first, first, second])
+        stop.wait.assert_any_call(history.RATE_LIMIT_BACKOFF[0])
+        progress.assert_any_call(history.HistoryProgress(0, 2, first, history.RATE_LIMIT_BACKOFF[0]))
+        progress.assert_called_with(history.HistoryProgress(2, 2))
