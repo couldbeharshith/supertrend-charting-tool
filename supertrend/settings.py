@@ -1,12 +1,13 @@
+from datetime import timedelta, timezone
 from pathlib import Path
-from pickle import load
 
 
-DATABASE = Path(__file__).resolve().parent.parent / 'Database'
 PACKAGE_DIR = Path(__file__).resolve().parent
 DATA_DIR = PACKAGE_DIR / 'data'
-with (DATA_DIR / 'tickers.bin').open('rb') as f:
-    TICKERS = tuple(sorted(symbol + '.NS' for symbol in load(f)))
+RUNTIME_DIR = PACKAGE_DIR.parent / 'Database'
+HISTORY_DIR = RUNTIME_DIR / 'Temp'
+LOG_DIR = RUNTIME_DIR / 'Logs'
+MARKET_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
 
 PERIOD = '1y'
 INTERVAL = '1d'

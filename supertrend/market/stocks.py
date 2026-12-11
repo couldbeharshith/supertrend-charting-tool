@@ -1,18 +1,17 @@
 from csv import DictReader
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 import gzip
 import json
 import re
 from urllib.request import urlopen
 
 from ..cache import write_cache
-from ..settings import DATABASE, DATA_DIR, TICKERS
+from ..settings import DATA_DIR, HISTORY_DIR, MARKET_TIMEZONE
 
 
 DIRECTORY_URL = 'https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz'
-DIRECTORY_CACHE = DATABASE / 'Temp' / 'nse-stocks.json'
-MARKET_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
+DIRECTORY_CACHE = HISTORY_DIR / 'nse-stocks.json'
 STOCK_SERIES = {'EQ', 'BE', 'BZ', 'SM', 'ST'}
 SYMBOL = re.compile(r'[A-Z0-9][A-Z0-9&_-]*')
 ISIN = re.compile(r'INE[A-Z0-9]{9}')
@@ -39,8 +38,8 @@ class StockDirectory:
 def bundled_stocks():
     with (DATA_DIR / 'market_cap.csv').open(encoding='utf-8-sig', newline='') as file:
         names = {row['Symbol'].strip(): row['Company Name'].strip() for row in DictReader(file)}
-    return {ticker: Stock(ticker.removesuffix('.NS'), names.get(ticker.removesuffix('.NS'), ''))
-            for ticker in TICKERS}
+    symbols = (DATA_DIR / 'symbols.txt').read_text(encoding='utf-8').splitlines()
+    return {f'{symbol}.NS': Stock(symbol, names.get(symbol, '')) for symbol in symbols}
 
 
 def search_stocks(stocks, query):

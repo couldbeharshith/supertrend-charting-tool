@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
 from .. import charts
 from ..market.listings import RECENT_DAYS, import_listing_dates, load_listing_dates, recent_stocks
 from ..market.stocks import directory_edition, load_directory, refresh_directory, search_stocks
-
+from ..scanner import scan_uptrends
 from ..settings import DOWN_COLOR, INDICATOR_LENGTHS, INTERVAL, PERIOD, TEXT_COLOR, UP_COLOR
 from .chart_view import ChartView
 from .workers import Worker
@@ -324,7 +324,7 @@ class MainWindow(QMainWindow):
         self.scan_tickers = tuple(self.stocks)
         self.scan_edition = self.directory.edition
         self.scan_progress.setRange(0, len(self.scan_tickers))
-        worker = Worker(0, partial(charts.init, self.scan_stop, tickers=self.scan_tickers),
+        worker = Worker(0, partial(scan_uptrends, self.scan_stop, tickers=self.scan_tickers),
                         'Scan interrupted. Retry to check remaining tickers.',
                         report_progress=True)
         worker.signals.progress.connect(self.update_scan)
@@ -363,7 +363,7 @@ class MainWindow(QMainWindow):
         self.signal_panel.hide()
         self.show_state('Loading chart', f'Fetching price history for {ticker}.')
         self.chart_pool.clear()
-        worker = Worker(self.request_id, partial(charts.getChart, ticker, stocks=self.stocks),
+        worker = Worker(self.request_id, partial(charts.get_chart, ticker, stocks=self.stocks),
                         'The chart could not be generated. Try loading it again.')
         worker.signals.finished.connect(self.finish_chart)
         self.chart_pool.start(worker)

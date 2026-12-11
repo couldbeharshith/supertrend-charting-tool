@@ -32,7 +32,7 @@ def root():
 
 app.get("/ticker-image-path")
 def get_ticker_img_path(TickerImgReq: TickerImgReq):
-    return charts.getChartImagePath(TickerImgReq.ticker)
+    return str(charts.get_chart(TickerImgReq.ticker).path)
     
     
 def get_health() -> str:
@@ -43,7 +43,6 @@ def get_health() -> str:
 
 if __file__ == "__main__":
     import uvicorn
-    charts.init()
     
     uvicorn.run(app, host="127.0.0.1", port=8000)
 

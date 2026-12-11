@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from supertrend import charts
-from supertrend.market import listings, stocks
+from supertrend import charts, scanner
+from supertrend.market import history, listings, stocks
 
 
 class StockDirectoryTests(TestCase):
@@ -18,8 +18,8 @@ class StockDirectoryTests(TestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(stocks, 'DIRECTORY_CACHE', self.folder / 'stocks.json'))
         self.enterContext(patch.object(listings, 'LISTING_CACHE', self.folder / 'listings.json'))
-        self.enterContext(patch.object(charts, 'HISTORY_DIR', self.folder / 'history'))
-        self.enterContext(patch.object(charts, 'DATABASE', self.folder))
+        self.enterContext(patch.object(history, 'HISTORY_DIR', self.folder / 'history'))
+        self.enterContext(patch.object(scanner, 'LOG_DIR', self.folder))
         self.stock = stocks.Stock('NEWCO', 'New Company Limited', 'INE00H001014')
 
     def test_search_can_select_a_renamed_stock(self):
@@ -59,12 +59,12 @@ class StockDirectoryTests(TestCase):
                               index=pd.to_datetime(['2026-01-01', '2026-01-02']))
         directory = stocks.StockDirectory({ticker: self.stock})
         with patch.object(charts, 'load_directory', return_value=directory):
-            with patch.object(charts, '_current_prices', return_value=prices.iloc[:1]):
+            with patch.object(history, 'current_prices', return_value=prices.iloc[:1]):
                 with self.assertRaisesRegex(charts.ChartUnavailable, 'one daily bar'):
-                    charts.getChart(ticker)
-            with patch.object(charts, '_current_prices', return_value=prices):
-                chart = charts.getChart(ticker)
-                scan = charts.init()
+                    charts.get_chart(ticker)
+            with patch.object(history, 'current_prices', return_value=prices):
+                chart = charts.get_chart(ticker)
+                scan = scanner.scan_uptrends(tickers=(ticker,))
         self.assertTrue(chart.path.is_file())
         self.assertEqual(chart.directions, (None, None, None))
-        self.assertEqual(scan, charts.ScanResult((), 1, 1, short_history=1))
+        self.assertEqual(scan, scanner.ScanResult((), 1, 1, short_history=1))
