@@ -4,12 +4,12 @@ from time import time
 from urllib.request import urlopen
 
 from ..cache import write_cache
-from ..settings import HISTORY_DIR
+from ..settings import CACHE_DIR
 from .stocks import SYMBOL
 
 
 CONSTITUENTS_URL = 'https://archives.nseindia.com/content/indices/ind_niftytotalmarket_list.csv'
-CONSTITUENTS_CACHE = HISTORY_DIR / 'nifty-total-market.csv'
+CONSTITUENTS_CACHE = CACHE_DIR / 'nifty_total_market.csv'
 REFRESH_SECONDS = 24 * 60 * 60
 
 

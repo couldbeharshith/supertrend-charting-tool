@@ -20,9 +20,15 @@ class StockDirectoryTests(TestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(stocks, 'DIRECTORY_CACHE', self.folder / 'stocks.json'))
         self.enterContext(patch.object(listings, 'LISTING_CACHE', self.folder / 'listings.json'))
-        self.enterContext(patch.object(history, 'HISTORY_DIR', self.folder / 'history'))
+        self.enterContext(patch.object(history, 'CACHE_DIR', self.folder / 'cache'))
         self.enterContext(patch.object(scanner, 'LOG_DIR', self.folder))
         self.stock = stocks.Stock('NEWCO', 'New Company Limited', 'INE00H001014')
+
+    def test_first_launch_can_search_bundled_symbols_and_company_names(self):
+        directory = stocks.load_directory()
+        self.assertIsNone(directory.edition)
+        matches = stocks.search_stocks(directory.stocks.values(), 'Tata Consultancy')
+        self.assertIn('TCS.NS', [stock.ticker for stock in matches])
 
     def test_search_can_select_a_renamed_stock(self):
         old = stocks.Stock('OLDCO', 'Former Company Limited', self.stock.isin)
@@ -69,8 +75,10 @@ class StockDirectoryTests(TestCase):
                 scan = scanner.scan_uptrends(tickers=(ticker,))
             request.assert_not_called()
         self.assertTrue(chart.path.is_file())
+        self.assertEqual(chart.path.parent.name, 'charts')
         self.assertEqual(chart.directions, (None, None, None))
         self.assertEqual(scan, scanner.ScanResult((), 1, 1, short_history=1))
+        self.assertEqual((self.folder / 'unavailable_tickers.csv').read_text().splitlines(), [ticker])
 
     def test_history_queue_retries_the_rate_limited_stock_before_moving_on(self):
         first, second = 'FIRST.NS', 'SECOND.NS'
@@ -109,3 +117,4 @@ class StockDirectoryTests(TestCase):
         request.assert_not_called()
         self.assertEqual(result.cached_history, 1)
         self.assertEqual(result.unavailable, 0)
+        self.assertTrue((self.folder / 'uptrend_tickers_16-01-2026.csv').is_file())

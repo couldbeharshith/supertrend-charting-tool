@@ -1,4 +1,4 @@
-"""Compatibility launcher for the original desktop command."""
+"""Launch the desktop app directly from a source checkout."""
 
 if __name__ == '__main__':
     import sys

@@ -7,11 +7,11 @@ import re
 from urllib.request import urlopen
 
 from ..cache import write_cache
-from ..settings import DATA_DIR, HISTORY_DIR, MARKET_TIMEZONE
+from ..settings import CACHE_DIR, DATA_DIR, MARKET_TIMEZONE
 
 
 DIRECTORY_URL = 'https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz'
-DIRECTORY_CACHE = HISTORY_DIR / 'nse-stocks.json'
+DIRECTORY_CACHE = CACHE_DIR / 'nse_stocks.json'
 STOCK_SERIES = {'EQ', 'BE', 'BZ', 'SM', 'ST'}
 SYMBOL = re.compile(r'[A-Z0-9][A-Z0-9&_-]*')
 ISIN = re.compile(r'INE[A-Z0-9]{9}')

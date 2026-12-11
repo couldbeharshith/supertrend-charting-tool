@@ -10,7 +10,7 @@ import yfinance as yf
 from yfinance.exceptions import YFRateLimitError, YFTickerMissingError
 
 from ..cache import write_cache
-from ..settings import HISTORY_DIR, INTERVAL, PERIOD
+from ..settings import CACHE_DIR, INTERVAL, PERIOD
 
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,8 @@ def _clean_prices(df):
 
 
 def _history_path(ticker, cache_date):
-    return HISTORY_DIR / cache_date / 'Historical Data' / f'{ticker.removesuffix(".NS")}_{PERIOD}_{INTERVAL}_{cache_date}.bin'
+    filename = f'{ticker.removesuffix(".NS")}_{PERIOD}_{INTERVAL}_{cache_date}.bin'
+    return CACHE_DIR / cache_date / 'prices' / filename
 
 
 def _read_prices(path):
@@ -131,7 +132,7 @@ def older_cache_dates(today):
         except ValueError:
             return date.min
 
-    dates = [folder.name for folder in HISTORY_DIR.iterdir() if folder.is_dir()] if HISTORY_DIR.is_dir() else []
+    dates = [folder.name for folder in CACHE_DIR.iterdir() if folder.is_dir()] if CACHE_DIR.is_dir() else []
     return tuple(cache_date for day, cache_date in sorted(
         ((folder_date(name), name) for name in dates), reverse=True) if date.min < day < today)
 

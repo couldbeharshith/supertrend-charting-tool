@@ -3,11 +3,11 @@ from datetime import date, datetime, timedelta
 import json
 
 from ..cache import write_cache
-from ..settings import HISTORY_DIR, MARKET_TIMEZONE
+from ..settings import CACHE_DIR, MARKET_TIMEZONE
 from .stocks import ISIN
 
 
-LISTING_CACHE = HISTORY_DIR / 'nse-listing-dates.json'
+LISTING_CACHE = CACHE_DIR / 'nse_listing_dates.json'
 RECENT_DAYS = 90
 
 

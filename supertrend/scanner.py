@@ -64,9 +64,10 @@ def scan_uptrends(stop: Event | None = None, progress=None, *, tickers=None, cac
 
     matches = tuple(sorted(matches))
     if not stop.is_set():
-        write_cache(LOG_DIR / f'UptrendTickers_{cache_date}.csv', 'w',
+        write_cache(LOG_DIR / f'uptrend_tickers_{cache_date}.csv', 'w',
                     lambda file: writer(file).writerows([ticker.removesuffix('.NS')] for ticker in matches))
-        write_cache(LOG_DIR / 'ErrorTickers.csv', 'w', lambda file: writer(file).writerows([ticker] for ticker in unavailable))
+        write_cache(LOG_DIR / 'unavailable_tickers.csv', 'w',
+                    lambda file: writer(file).writerows([ticker] for ticker in unavailable))
     return ScanResult(matches, checked, len(unavailable), short_history, cached_history)
 
 

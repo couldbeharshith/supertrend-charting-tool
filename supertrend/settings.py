@@ -4,9 +4,9 @@ from pathlib import Path
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 DATA_DIR = PACKAGE_DIR / 'data'
-RUNTIME_DIR = PACKAGE_DIR.parent / 'Database'
-HISTORY_DIR = RUNTIME_DIR / 'Temp'
-LOG_DIR = RUNTIME_DIR / 'Logs'
+RUNTIME_DIR = PACKAGE_DIR.parent / 'runtime'
+CACHE_DIR = RUNTIME_DIR / 'cache'
+LOG_DIR = RUNTIME_DIR / 'logs'
 MARKET_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
 
 PERIOD = '1y'

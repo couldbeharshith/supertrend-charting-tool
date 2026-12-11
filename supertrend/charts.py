@@ -115,7 +115,7 @@ def get_chart(ticker: str, *, stocks=None, today=None) -> ChartResult:
 
     lines = trend_lines(prices)
     directions = tuple(line.last_direction if line else None for line in lines)
-    path = history.HISTORY_DIR / cache_date / 'Charts' / f'{ticker}_{PERIOD}_{INTERVAL}_v4.png'
+    path = history.CACHE_DIR / cache_date / 'charts' / f'{ticker}_{PERIOD}_{INTERVAL}_v4.png'
     with render_lock:
         if not _valid_image(path):
             _render_chart(prices, lines, path)

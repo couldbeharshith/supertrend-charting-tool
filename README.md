@@ -25,12 +25,18 @@ Yahoo Finance supplies the daily prices separately. A newly listed stock can app
 
 ## Run locally
 
-With Python 3.13 and `uv` installed, run these commands from the repository root.
+Use Python 3.13 and [uv](https://docs.astral.sh/uv/) on a machine with a graphical desktop. From the root of your clone, run the following commands.
 
 ```sh
 uv sync --locked
 uv run --locked python -m supertrend
 ```
+
+If you prefer pip, activate a Python 3.13 virtual environment, run `python -m pip install -r requirements.txt`, then run `python -m supertrend`.
+
+The bundled watchlist is searchable on first launch. An internet connection is needed to download prices and refresh the directory. The app creates `runtime/` as it saves data. No API key or manual folder setup is required.
+
+**Upgrading an existing checkout** — If you still have a `Database/` folder, close the app and run `uv run --locked python scripts/migrate_runtime.py` once before launching. This moves your cached prices, charts, watchlists, listing dates, and logs to `runtime/`. The script stops if both folders exist.
 
 Search, charts with cached prices, and Uptrend are available while the app syncs daily prices in the background. Selecting a stock gives it priority in the download queue. Uptrend scans saved prices and refreshes periodically while its tab is open and new prices arrive. The app marks charts and scan results that use older prices.
 
@@ -46,5 +52,7 @@ Run the test suite with `uv run --locked python -m unittest discover -v`. To run
 | `supertrend/market/` | NSE stock directory, listing dates, and Yahoo Finance price history |
 | `supertrend/indicators.py`, `charts.py`, `scanner.py` | SuperTrend calculations, chart rendering, and Uptrend screening |
 | `supertrend/data/`, `supertrend/assets/` | Bundled watchlist, company metadata, and desktop icon |
+| `scripts/` | Direct desktop launcher (`launch_desktop.py`) and one-time data migration (`migrate_runtime.py`) |
 | `tests/`, `docs/screenshots/` | Regression tests and README screenshots |
-| `Database/Temp/`, `Database/Logs/` | Local price history, charts, directory snapshots, imported listing dates, and scan logs |
+| `runtime/cache/` | Stock directory, Nifty constituents, imported listing dates, and dated folders containing `prices/` and `charts/` |
+| `runtime/logs/` | Scan results in `uptrend_tickers_<date>.csv` and `unavailable_tickers.csv` |
