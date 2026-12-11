@@ -6,8 +6,8 @@ import json
 import re
 from urllib.request import urlopen
 
-from cache import write_cache
-from globals import DATABASE, TICKERS
+from ..cache import write_cache
+from ..settings import DATABASE, DATA_DIR, TICKERS
 
 
 DIRECTORY_URL = 'https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz'
@@ -37,7 +37,7 @@ class StockDirectory:
 
 
 def bundled_stocks():
-    with (DATABASE / 'Init Data' / 'mcap.csv').open(encoding='utf-8-sig', newline='') as file:
+    with (DATA_DIR / 'market_cap.csv').open(encoding='utf-8-sig', newline='') as file:
         names = {row['Symbol'].strip(): row['Company Name'].strip() for row in DictReader(file)}
     return {ticker: Stock(ticker.removesuffix('.NS'), names.get(ticker.removesuffix('.NS'), ''))
             for ticker in TICKERS}

@@ -1,5 +1,4 @@
-def main():
-    print("Hello from supertrend-indicator-charting-tool!")
+from supertrend.ui.window import main
 
 
 if __name__ == "__main__":

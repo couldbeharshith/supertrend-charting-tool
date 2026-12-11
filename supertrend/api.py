@@ -1,6 +1,6 @@
 from fastapi import FastAPI
-from models import TickerImgReq
-import bot
+from .models import TickerImgReq
+from . import charts
 from fastapi.middleware.cors import CORSMiddleware
 
 __version__ = "0.1.0"
@@ -32,7 +32,7 @@ def root():
 
 app.get("/ticker-image-path")
 def get_ticker_img_path(TickerImgReq: TickerImgReq):
-    return bot.getChartImagePath(TickerImgReq.ticker)
+    return charts.getChartImagePath(TickerImgReq.ticker)
     
     
 def get_health() -> str:
@@ -43,7 +43,7 @@ def get_health() -> str:
 
 if __file__ == "__main__":
     import uvicorn
-    bot.init()
+    charts.init()
     
     uvicorn.run(app, host="127.0.0.1", port=8000)
 

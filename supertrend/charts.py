@@ -20,13 +20,13 @@ from matplotlib.lines import Line2D
 from PIL import Image
 from yfinance.exceptions import YFTickerMissingError
 
-from globals import (
+from .settings import (
     CHART_BG, DATABASE, DOWN_COLOR, DPI, FIGSIZE_INCHES, INDICATOR_LENGTHS, INTERVAL,
     PERIOD, PRICE_COLOR, RULE_COLOR, TEXT_COLOR, UP_COLOR,
 )
-from cache import write_cache
-from stocks import MARKET_TIMEZONE, load_directory
-from SuperTrend import SuperTrend
+from .cache import write_cache
+from .market.stocks import MARKET_TIMEZONE, load_directory
+from .indicators import SuperTrend
 
 
 logger = logging.getLogger(__name__)

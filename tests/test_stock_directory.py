@@ -9,9 +9,8 @@ from unittest.mock import patch
 
 import pandas as pd
 
-import bot
-import listings
-import stocks
+from supertrend import charts
+from supertrend.market import listings, stocks
 
 
 class StockDirectoryTests(TestCase):
@@ -19,8 +18,8 @@ class StockDirectoryTests(TestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(stocks, 'DIRECTORY_CACHE', self.folder / 'stocks.json'))
         self.enterContext(patch.object(listings, 'LISTING_CACHE', self.folder / 'listings.json'))
-        self.enterContext(patch.object(bot, 'HISTORY_DIR', self.folder / 'history'))
-        self.enterContext(patch.object(bot, 'DATABASE', self.folder))
+        self.enterContext(patch.object(charts, 'HISTORY_DIR', self.folder / 'history'))
+        self.enterContext(patch.object(charts, 'DATABASE', self.folder))
         self.stock = stocks.Stock('NEWCO', 'New Company Limited', 'INE00H001014')
 
     def test_search_can_select_a_renamed_stock(self):
@@ -59,13 +58,13 @@ class StockDirectoryTests(TestCase):
         prices = pd.DataFrame({'High': [11, 12], 'Low': [9, 10], 'Close': [10, 11]},
                               index=pd.to_datetime(['2026-01-01', '2026-01-02']))
         directory = stocks.StockDirectory({ticker: self.stock})
-        with patch.object(bot, 'load_directory', return_value=directory):
-            with patch.object(bot, '_current_prices', return_value=prices.iloc[:1]):
-                with self.assertRaisesRegex(bot.ChartUnavailable, 'one daily bar'):
-                    bot.getChart(ticker)
-            with patch.object(bot, '_current_prices', return_value=prices):
-                chart = bot.getChart(ticker)
-                scan = bot.init()
+        with patch.object(charts, 'load_directory', return_value=directory):
+            with patch.object(charts, '_current_prices', return_value=prices.iloc[:1]):
+                with self.assertRaisesRegex(charts.ChartUnavailable, 'one daily bar'):
+                    charts.getChart(ticker)
+            with patch.object(charts, '_current_prices', return_value=prices):
+                chart = charts.getChart(ticker)
+                scan = charts.init()
         self.assertTrue(chart.path.is_file())
         self.assertEqual(chart.directions, (None, None, None))
-        self.assertEqual(scan, bot.ScanResult((), 1, 1, short_history=1))
+        self.assertEqual(scan, charts.ScanResult((), 1, 1, short_history=1))

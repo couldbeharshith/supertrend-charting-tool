@@ -3,7 +3,9 @@ from pickle import load
 
 
 DATABASE = Path(__file__).resolve().parent.parent / 'Database'
-with (DATABASE / 'Init Data' / 'Tickers.bin').open('rb') as f:
+PACKAGE_DIR = Path(__file__).resolve().parent
+DATA_DIR = PACKAGE_DIR / 'data'
+with (DATA_DIR / 'tickers.bin').open('rb') as f:
     TICKERS = tuple(sorted(symbol + '.NS' for symbol in load(f)))
 
 PERIOD = '1y'
