@@ -1,4 +1,4 @@
-from supertrend.ui.window import main
+from supertrend.ui.app import main
 
 
 if __name__ == "__main__":

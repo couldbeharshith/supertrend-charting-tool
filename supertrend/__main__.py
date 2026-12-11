@@ -1,4 +1,4 @@
-from .ui.window import main
+from .ui.app import main
 
 
 if __name__ == '__main__':

@@ -1,12 +1,8 @@
-import logging
-import sys
 from functools import partial
-from pathlib import Path
-from string import Template
 from threading import Event
 
-from PyQt5.QtCore import QObject, QRunnable, QSignalBlocker, QThreadPool, QTimer, Qt, pyqtSignal
-from PyQt5.QtGui import QIcon, QPainter, QPixmap
+from PyQt5.QtCore import QSignalBlocker, QThreadPool, QTimer, Qt
+from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
@@ -15,104 +11,10 @@ from PyQt5.QtWidgets import (
 from .. import charts
 from ..market.listings import RECENT_DAYS, import_listing_dates, load_listing_dates, recent_stocks
 from ..market.stocks import directory_edition, load_directory, refresh_directory, search_stocks
-from ..settings import (
-    ACCENT_COLOR, CHART_BG, DOWN_COLOR, INDICATOR_LENGTHS, INK_COLOR, INTERVAL, PERIOD,
-    RAIL_BG, RULE_COLOR, TEXT_COLOR, UP_COLOR,
-)
 
-
-logger = logging.getLogger(__name__)
-
-STYLE = Template('''
-QWidget {
-    background: $chart;
-    color: $ink;
-    font-family: "Segoe UI";
-    font-size: 14px;
-}
-QFrame#sidebar { background: $rail; border-right: 1px solid $rule; }
-QFrame#sidebar QLabel, QTabBar, QListWidget { background: $rail; }
-QFrame#chartHeader { border-bottom: 1px solid $rule; }
-QFrame#sidebarFooter { background: $rail; border-top: 1px solid $rule; }
-QLabel#sidebarTitle { font-size: 16px; font-weight: 600; }
-QLabel#chartTitle { font-family: "Bahnschrift"; font-size: 32px; }
-QLabel#stateTitle { font-size: 21px; font-weight: 600; }
-QLabel#muted, QLabel#stateBody, QLabel#sidebarStatus { color: $text; }
-QLabel#sidebarStatus, QLabel#signalSetting, QLabel#signalHeading { font-size: 12px; color: $text; }
-QLabel#signalDirection { font-size: 13px; font-weight: 600; }
-QLineEdit {
-    background: $chart; border: 1px solid $rule; border-radius: 2px;
-    padding: 6px 9px; selection-background-color: #343e4a;
-}
-QLineEdit:focus, QPushButton:focus { border-color: $accent; }
-QTabBar::tab {
-    color: $text; background: $rail; padding: 8px 8px;
-    border-bottom: 2px solid $rule;
-}
-QTabBar::tab:selected { color: $ink; border-bottom-color: $accent; }
-QTabBar::tab:hover:!selected { color: $ink; }
-QTabBar::tab:focus { color: $accent; }
-QListWidget { border: 1px solid transparent; outline: none; font-family: "Bahnschrift"; }
-QListWidget:focus { border-color: $rule; }
-QListWidget::item { border-left: 2px solid transparent; padding: 6px 12px; }
-QListWidget::item:hover { background: #1d2329; }
-QListWidget::item:selected { background: #262d35; border-left-color: $accent; color: $ink; }
-QScrollBar:vertical { background: $rail; width: 8px; }
-QScrollBar::handle:vertical { background: #48535f; min-height: 26px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: $rail; }
-QPushButton {
-    background: #20262d; border: 1px solid $rule; border-radius: 2px;
-    padding: 5px 10px;
-}
-QPushButton:hover { background: #2a333d; }
-QProgressBar { background: $rule; border: 0; max-height: 2px; }
-QProgressBar::chunk { background: $accent; }
-''').substitute(chart=CHART_BG, rail=RAIL_BG, rule=RULE_COLOR, ink=INK_COLOR,
-                text=TEXT_COLOR, accent=ACCENT_COLOR)
-
-
-class WorkerSignals(QObject):
-    finished = pyqtSignal(int, object, str)
-    progress = pyqtSignal(object)
-
-
-class Worker(QRunnable):
-    def __init__(self, request_id, work, error_message, report_progress=False):
-        super().__init__()
-        self.request_id = request_id
-        self.work = work
-        self.error_message = error_message
-        self.signals = WorkerSignals()
-        self.report_progress = report_progress
-
-    def run(self):
-        try:
-            result = self.work(progress=self.signals.progress.emit) if self.report_progress else self.work()
-        except charts.ChartUnavailable as exc:
-            self.signals.finished.emit(self.request_id, None, str(exc))
-        except Exception:
-            logger.exception('Background task failed')
-            self.signals.finished.emit(self.request_id, None, self.error_message)
-        else:
-            self.signals.finished.emit(self.request_id, result, '')
-
-
-class ChartView(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.pixmap = QPixmap()
-
-    def paintEvent(self, event):
-        if self.pixmap.isNull():
-            return
-        bounds = self.rect().adjusted(8, 6, -8, -10)
-        size = self.pixmap.size().scaled(bounds.size(), Qt.KeepAspectRatio)
-        pixel_ratio = self.devicePixelRatioF()
-        scaled = self.pixmap.scaled(size * pixel_ratio, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        scaled.setDevicePixelRatio(pixel_ratio)
-        painter = QPainter(self)
-        painter.drawPixmap(bounds.center().x() - size.width() // 2, bounds.center().y() - size.height() // 2, scaled)
+from ..settings import DOWN_COLOR, INDICATOR_LENGTHS, INTERVAL, PERIOD, TEXT_COLOR, UP_COLOR
+from .chart_view import ChartView
+from .workers import Worker
 
 
 class MainWindow(QMainWindow):
@@ -505,41 +407,3 @@ class MainWindow(QMainWindow):
         self.directory_timer.stop()
         self.chart_pool.clear()
         super().closeEvent(event)
-
-
-def darken_title_bar(window):
-    if sys.platform != 'win32' or QApplication.platformName() != 'windows':
-        return
-    from ctypes import WinDLL, byref, c_long, c_void_p, sizeof
-    from ctypes.wintypes import DWORD, HWND
-
-    set_attribute = WinDLL('dwmapi').DwmSetWindowAttribute
-    set_attribute.argtypes = (HWND, DWORD, c_void_p, DWORD)
-    set_attribute.restype = c_long
-    hwnd = int(window.winId())
-
-    def colorref(hex_color):
-        red, green, blue = bytes.fromhex(hex_color[1:])
-        return red | (green << 8) | (blue << 16)
-
-    # DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_CAPTION_COLOR and DWMWA_TEXT_COLOR.
-    for attribute, value in ((20, 1), (35, colorref(RAIL_BG)), (36, colorref(INK_COLOR))):
-        setting = DWORD(value)
-        set_attribute(hwnd, attribute, byref(setting), sizeof(setting))
-
-
-def main():
-    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
-    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
-    app = QApplication(sys.argv)
-    app.setStyle('Fusion')
-    app.setStyleSheet(STYLE)
-    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[1] / 'assets' / 'supertrend.svg')))
-    window = MainWindow()
-    darken_title_bar(window)
-    window.show()
-    sys.exit(app.exec_())
-
-
-if __name__ == '__main__':
-    main()
