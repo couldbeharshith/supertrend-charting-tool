@@ -22,10 +22,10 @@ from yfinance.exceptions import YFTickerMissingError
 
 from globals import (
     CHART_BG, DATABASE, DOWN_COLOR, DPI, FIGSIZE_INCHES, INDICATOR_LENGTHS, INTERVAL,
-    PERIOD, PRICE_COLOR, RULE_COLOR, TEXT_COLOR, TODAY, UP_COLOR,
+    PERIOD, PRICE_COLOR, RULE_COLOR, TEXT_COLOR, UP_COLOR,
 )
 from cache import write_cache
-from stocks import load_directory
+from stocks import MARKET_TIMEZONE, load_directory
 from SuperTrend import SuperTrend
 
 
@@ -98,10 +98,10 @@ def _cached_prices(ticker, cache_date):
     return _read_prices(_history_path(ticker, cache_date))
 
 
-def _current_prices(ticker):
-    path = _history_path(ticker, TODAY)
+def _current_prices(ticker, cache_date):
+    path = _history_path(ticker, cache_date)
     with price_locks[hash(ticker) % len(price_locks)]:
-        prices = _cached_prices(ticker, TODAY)
+        prices = _cached_prices(ticker, cache_date)
         if len(prices) >= 2:
             return prices
 
@@ -119,7 +119,7 @@ def _current_prices(ticker):
         return prices
 
 
-def _older_prices(ticker):
+def _older_prices(ticker, today):
     def folder_date(name):
         try:
             return datetime.strptime(name, '%d-%m-%Y').date()
@@ -127,13 +127,12 @@ def _older_prices(ticker):
             return date.min
 
     dates = [folder.name for folder in HISTORY_DIR.iterdir() if folder.is_dir()] if HISTORY_DIR.is_dir() else []
-    today = folder_date(TODAY)
     for cache_date in sorted(dates, key=folder_date, reverse=True):
         if date.min < folder_date(cache_date) < today:
             prices = _cached_prices(ticker, cache_date)
             if len(prices) >= 2:
                 return prices, cache_date
-    return pd.DataFrame(), TODAY
+    return pd.DataFrame(), today.strftime('%d-%m-%Y')
 
 
 def _trend_lines(prices):
@@ -213,11 +212,12 @@ def getChart(ticker: str, *, stocks=None) -> ChartResult:
     if ticker not in stocks:
         raise ChartUnavailable('This ticker is missing from the NSE watchlist.')
 
-    prices = _current_prices(ticker)
-    cache_date = TODAY
+    today = datetime.now(MARKET_TIMEZONE).date()
+    current_date = cache_date = today.strftime('%d-%m-%Y')
+    prices = _current_prices(ticker, cache_date)
     if len(prices) < 2:
         bars = len(prices)
-        prices, cache_date = _older_prices(ticker)
+        prices, cache_date = _older_prices(ticker, today)
         if prices.empty:
             if bars == 1:
                 raise ChartUnavailable('Yahoo Finance has one daily bar. The chart needs at least two.')
@@ -229,7 +229,7 @@ def getChart(ticker: str, *, stocks=None) -> ChartResult:
     with render_lock:
         if not _valid_image(path):
             _render_chart(prices, lines, path)
-    return ChartResult(path, prices.index[-1].date(), cache_date != TODAY, directions)
+    return ChartResult(path, prices.index[-1].date(), cache_date != current_date, directions)
 
 
 def getChartImagePath(ticker: str) -> str:
@@ -246,6 +246,7 @@ def _in_uptrend(prices):
 def init(stop: Event | None = None, progress=None, *, tickers=None) -> ScanResult:
     stop = stop if stop is not None else Event()
     tickers = tuple(load_directory().stocks) if tickers is None else tickers
+    cache_date = datetime.now(MARKET_TIMEZONE).strftime('%d-%m-%Y')
     matches, unavailable, missing = [], [], []
     checked = 0
     short_history = 0
@@ -268,7 +269,7 @@ def init(stop: Event | None = None, progress=None, *, tickers=None) -> ScanResul
     for ticker in tickers:
         if stop.is_set():
             break
-        prices = _cached_prices(ticker, TODAY)
+        prices = _cached_prices(ticker, cache_date)
         if len(prices) < 2:
             missing.append(ticker)
         else:
@@ -279,7 +280,7 @@ def init(stop: Event | None = None, progress=None, *, tickers=None) -> ScanResul
             def fetch(ticker):
                 if stop.is_set():
                     return None, 0
-                prices = _current_prices(ticker)
+                prices = _current_prices(ticker, cache_date)
                 return _in_uptrend(prices), len(prices)
 
             pending = {executor.submit(fetch, ticker): ticker for ticker in missing}
@@ -292,7 +293,7 @@ def init(stop: Event | None = None, progress=None, *, tickers=None) -> ScanResul
     matches = tuple(sorted(matches))
     if not stop.is_set():
         log_dir = DATABASE / 'Logs'
-        write_cache(log_dir / f'UptrendTickers_{TODAY}.csv', 'w',
+        write_cache(log_dir / f'UptrendTickers_{cache_date}.csv', 'w',
                     lambda file: writer(file).writerows([ticker.removesuffix('.NS')] for ticker in matches))
         write_cache(log_dir / 'ErrorTickers.csv', 'w', lambda file: writer(file).writerows([ticker] for ticker in unavailable))
     return ScanResult(matches, checked, len(unavailable), short_history)

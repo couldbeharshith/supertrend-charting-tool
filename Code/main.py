@@ -134,6 +134,7 @@ class MainWindow(QMainWindow):
         self.visible_tickers = ()
         self.scan_stop = Event()
         self.scan_tickers = ()
+        self.scan_edition = None
         self.directory_pool = QThreadPool(self)
         self.directory_pool.setMaxThreadCount(1)
         self.chart_pool = QThreadPool(self)
@@ -174,7 +175,7 @@ class MainWindow(QMainWindow):
             return
         self.directory = directory
         self.stocks = directory.stocks
-        if not self.scan_running and self.scan_tickers != tuple(self.stocks):
+        if not self.scan_running and self.scan_edition != directory.edition:
             self.scan_result = None
             self.scan_error = ''
             if self.tabs.currentIndex() == 1:
@@ -419,6 +420,7 @@ class MainWindow(QMainWindow):
         self.scan_error = ''
         self.scan_result = None
         self.scan_tickers = tuple(self.stocks)
+        self.scan_edition = self.directory.edition
         self.scan_progress.setRange(0, len(self.scan_tickers))
         worker = Worker(0, partial(bot.init, self.scan_stop, tickers=self.scan_tickers),
                         'Scan interrupted. Retry to check remaining tickers.',
@@ -435,7 +437,7 @@ class MainWindow(QMainWindow):
 
     def finish_scan(self, request_id, result, error):
         self.scan_running = False
-        if self.scan_tickers != tuple(self.stocks):
+        if self.scan_edition != self.directory.edition:
             self.scan_result = None
             self.scan_error = ''
             if self.tabs.currentIndex() == 1 and not self.scan_stop.is_set():

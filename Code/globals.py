@@ -1,4 +1,3 @@
-from datetime import date
 from pathlib import Path
 from pickle import load
 
@@ -7,7 +6,6 @@ DATABASE = Path(__file__).resolve().parent.parent / 'Database'
 with (DATABASE / 'Init Data' / 'Tickers.bin').open('rb') as f:
     TICKERS = tuple(sorted(symbol + '.NS' for symbol in load(f)))
 
-TODAY = date.today().strftime('%d-%m-%Y')
 PERIOD = '1y'
 INTERVAL = '1d'
 INDICATOR_LENGTHS = ((10, 1), (11, 2), (12, 3))
